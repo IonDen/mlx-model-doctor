@@ -74,3 +74,13 @@ def format_install_hint(
             f"  {commands[1]}",
         )
     )
+
+
+def format_upgrade_commands(
+    *, requirement: str, extra_name: str, has_uv_context: bool
+) -> tuple[str, str]:
+    """Return the two commands that upgrade an extra's dependency, the likelier one first."""
+    packages = f'"{requirement}" "mlx-model-doctor[{extra_name}]"'
+    uv_command = f"uv add {packages}"
+    pip_command = f"python -m pip install --upgrade {packages}"
+    return (uv_command, pip_command) if has_uv_context else (pip_command, uv_command)

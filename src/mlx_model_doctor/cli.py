@@ -96,7 +96,7 @@ def _cmd_man(_args: argparse.Namespace) -> int:
                 "Exit codes:",
                 "  0: checks passed or informational command completed",
                 "  1: checks found failures under the selected fail policy",
-                "  2: tool error, bad target, missing dependency, or zero checks",
+                "  2: tool error, bad target, missing or too old dependency, or zero checks",
                 "",
                 "parity mlx exit codes:",
                 "  0: PASS -- the fused model tracks the adapter-applied reference",

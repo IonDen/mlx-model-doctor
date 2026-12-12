@@ -30,7 +30,11 @@ def raise_for_hf_target_error(exc: TargetError) -> None:
 
 
 class DependencyError(ModelDoctorError, ImportError):
-    """An explicitly requested optional dependency is missing."""
+    """An explicitly requested optional dependency is missing or too old to use.
+
+    A dependency whose version cannot be read counts as too old. ``missing_package`` names
+    the package to install or upgrade.
+    """
 
     def __init__(
         self,
@@ -40,7 +44,7 @@ class DependencyError(ModelDoctorError, ImportError):
         executable: str,
         message: str | None = None,
     ) -> None:
-        """Initialize a missing optional dependency error."""
+        """Initialize an optional dependency error; the default message says it is missing."""
         self.missing_package = missing_package
         self.extra_name = extra_name
         self.executable = executable
