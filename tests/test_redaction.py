@@ -1294,8 +1294,8 @@ def _tilde_run_then_snapshot(chars: int) -> str:
 
 
 # Each shape gives the old pattern a prefix start at almost every character, or a
-# snapshot literal at almost every 23rd one. The last shape also defeats a guard that
-# skips the pass when the text holds no "/models--".
+# snapshot literal at almost every 23rd one. The tilde run with one snapshot also defeats
+# a guard that skips the pass when the text holds no "/models--".
 SCALING_SHAPES = [
     pytest.param(_repeated("~"), id="tilde-run"),
     pytest.param(_repeated(",/"), id="comma-slash-run"),
@@ -1306,8 +1306,8 @@ SCALING_SHAPES = [
     # reads to the line end.
     pytest.param(_repeated("'/a "), id="unclosed-quote-start-run"),
     pytest.param(_repeated("'/a b/"), id="unclosed-quoted-spaced-start-run"),
-    # Guard for the spaced pass: an anchored folder that never closes. No known mutant
-    # turns it red; it is kept as a guard.
+    # An anchored folder that never closes. Bug: a folder read crosses whitespace and the
+    # search resumes inside the path it read, so every start reads to the end of the text.
     pytest.param(_repeated("/Volumes/a b "), id="anchored-spaced-run-that-never-closes"),
     # Spaced folders of the most words the pass accepts. Each unit starts with a space,
     # so every "/o/" is a path start and the spaced pass reads every unit. Bug: the
@@ -1315,23 +1315,43 @@ SCALING_SHAPES = [
     pytest.param(_repeated(" /o/a b c d/"), id="four-word-spaced-folder-run"),
 ]
 
-# A linear pass doubles its time when the text doubles (ratio about 2); a quadratic
-# one quadruples it (about 4). 3 sits between them. Each size takes the best of five
-# runs, so a busy machine slows a sample without moving the ratio; a run already
-# over the budget is quadratic, and stops the sampling so the failure stays quick.
-RATIO_LIMIT = 3.0
-SAMPLE_BUDGET_SECONDS = 0.25
+# Each step reduces the same number of characters twice: as eight short texts and as one
+# long text. A linear pass takes as long either way: a ratio of about 1, and less where
+# the fixed cost of a call shows. A quadratic pass takes up to 8 times as long on the long
+# text. The limit is the geometric middle, the square root of 8, so either side may be
+# almost three times off before the verdict changes.
+#
+# The time is the CPU time of this thread, which leaves out the waits for other programs.
+# It still depends on how fast the processor runs the thread: the same work has cost three
+# times as much at one moment as at another. So the two sides take turns, each keeps its
+# best sample, and every short sample sits between two long ones: one change of speed at
+# any point leaves both sides a sample at the faster speed. No round is skipped: a stop
+# after one slow sample would judge the pass by that sample.
+#
+# The short step comes first and keeps a failure quick: a steeply quadratic pass fails
+# there, before the long step would spend minutes on it. The long step finds a pass whose
+# quadratic part is still small at 10k characters.
+GROWTH = 8
+SHORT_TEXT_CHARS = (1_250, 10_000)
+ROUNDS = 5
+RATIO_LIMIT = 2.8
 
 
-def _best_seconds(text: str) -> float:
-    best = float("inf")
-    for _ in range(5):
-        began = time.perf_counter()
+def _cpu_seconds(text: str, *, times: int) -> float:
+    began = time.thread_time()
+    for _ in range(times):
         redact_local_paths(text)
-        best = min(best, time.perf_counter() - began)
-        if best > SAMPLE_BUDGET_SECONDS:
-            break
-    return best
+    return time.thread_time() - began
+
+
+def _long_to_short_ratio(shape: Callable[[int], str], short_chars: int) -> float:
+    """Return the CPU time of one long text over that of as many characters in short texts."""
+    short_text, long_text = shape(short_chars), shape(short_chars * GROWTH)
+    short_seconds, long_seconds = [], [_cpu_seconds(long_text, times=1)]
+    for _ in range(ROUNDS):
+        short_seconds.append(_cpu_seconds(short_text, times=GROWTH))
+        long_seconds.append(_cpu_seconds(long_text, times=1))
+    return min(long_seconds) / min(short_seconds)
 
 
 @pytest.mark.parametrize("shape", SCALING_SHAPES)
@@ -1342,26 +1362,13 @@ def test_the_reduction_time_grows_linearly_with_the_text(
     # Bug: a prefix start, or the search for one, rescans the rest of its run.
     use_fake_home(monkeypatch, home=HOME)
 
-    small = _best_seconds(shape(20_000))
-    large = _best_seconds(shape(40_000))
+    for short_chars in SHORT_TEXT_CHARS:
+        ratio = _long_to_short_ratio(shape, short_chars)
 
-    assert large / small < RATIO_LIMIT, f"20k chars {small:.4f} s, 40k chars {large:.4f} s"
-
-
-@pytest.mark.parametrize("shape", SCALING_SHAPES)
-def test_100k_characters_reduce_in_under_half_a_second(
-    shape: Callable[[int], str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Bug: the snapshot pass is quadratic (100k chars of "~" took 55 s).
-    use_fake_home(monkeypatch, home=HOME)
-    text = shape(100_000)
-
-    began = time.perf_counter()
-    redact_local_paths(text)
-    seconds = time.perf_counter() - began
-
-    assert seconds < 0.5, f"100k chars {seconds:.4f} s"
+        assert ratio < RATIO_LIMIT, (
+            f"one text of {short_chars * GROWTH} chars takes {ratio:.1f} times as long as "
+            f"{GROWTH} texts of {short_chars}"
+        )
 
 
 def test_target_model_dirs_names_a_local_target_by_its_resolved_root(tmp_path: Path) -> None:
