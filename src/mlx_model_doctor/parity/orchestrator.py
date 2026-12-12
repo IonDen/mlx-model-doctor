@@ -81,8 +81,12 @@ def run_parity_workers(specs: Sequence[WorkerSpec], *, launcher: Launcher) -> li
 
 
 def _default_argv_prefix() -> tuple[str, ...]:
-    """Return the real worker's spawn command: ``python -m mlx_model_doctor.parity.worker``."""
-    return (sys.executable, "-m", "mlx_model_doctor.parity.worker")
+    """Return the real worker's command: ``python -P -m mlx_model_doctor.parity.worker``.
+
+    ``-m`` alone puts the current folder first on the worker's import path, so a
+    downloaded model folder could supply the modules it imports. ``-P`` leaves it out.
+    """
+    return (sys.executable, "-P", "-m", "mlx_model_doctor.parity.worker")
 
 
 def _build_worker_argv(spec: WorkerSpec, out_path: Path) -> list[str]:

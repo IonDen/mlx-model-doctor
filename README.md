@@ -92,7 +92,7 @@ PASS info text/quantization.shape
   Quantization shape: Quantized tensor shapes are consistent with config bits/group_size.
 ```
 
-A clean repository exits `0`; a failed check exits `1`. This output was captured with 0.11.1 on 2026-11-28. [EXAMPLES.md](https://github.com/IonDen/mlx-model-doctor/blob/master/EXAMPLES.md) has more, including repositories that fail.
+A clean repository exits `0`; a failed check exits `1`. This output was captured with 0.11.2 on 2026-12-12. [EXAMPLES.md](https://github.com/IonDen/mlx-model-doctor/blob/master/EXAMPLES.md) has more, including repositories that fail.
 
 ## Install
 
@@ -106,8 +106,16 @@ Or with `uv`: `uv add mlx-model-doctor`, or `uv add "mlx-model-doctor[mlx-lm]"`.
 
 It needs Python 3.11 or later. The static checks are pure Python and need only `huggingface-hub`. The extras need Apple Silicon:
 
-- `[mlx-lm]` asks for `mlx-lm>=0.32.0,<0.33` and `mlx>=0.32.4,<0.33`, and is for `--smoke` and `parity mlx` on text models.
-- `[mlx-vlm]` asks for `mlx-vlm>=0.6.12,<0.8` and `mlx>=0.32.4,<0.33`, and is for `--smoke` with `--plugin vlm`.
+- `[mlx-lm]` asks for `mlx-lm>=0.32.0,<0.33`, `mlx>=0.32.4,<0.33` and `transformers>=5.17.0`, and is for `--smoke` and `parity mlx` on text models.
+- `[mlx-vlm]` asks for `mlx-vlm>=0.6.12,<0.8`, `mlx>=0.32.4,<0.33` and `transformers>=5.17.0`, and is for `--smoke` with `--plugin vlm`.
+
+transformers 5.17.0 is the first release that contains the fixes for three advisories about transformers itself. Two newer ones are first fixed in 5.25.0, which needs huggingface_hub 2.4 or newer, so the extras do not require it. If nothing in your environment holds huggingface_hub back, use transformers 5.25.0 or newer; a fresh install already gets it. The advisories and the upgrade command are in [The transformers version](https://github.com/IonDen/mlx-model-doctor/blob/master/docs/smoke-safety.md#the-transformers-version). `--smoke` and `parity mlx` stop with exit code 2 before they load a model if your transformers is older. Check yours with `python -m pip show transformers`, or `uv pip show transformers` in a uv environment, and upgrade with:
+
+```bash
+python -m pip install --upgrade "mlx-model-doctor[mlx-lm]" "transformers>=5.17.0"
+```
+
+With `uv`: `uv add "transformers>=5.17.0" "mlx-model-doctor[mlx-lm]"`. Use `[mlx-vlm]` for that extra. The static checks need no extra.
 
 Installing an extra upgrades `mlx` to 0.32.4 or later and, for `[mlx-lm]`, `mlx-lm` to 0.32.0 or later. A package in the same environment that pins an older `mlx` or `mlx-lm` cannot share it. mlx-train-perf 0.9.1 is one: its base install pins `mlx==0.32.0`, and its own `[mlx-lm]` extra keeps `mlx-lm` below 0.32, so it cannot share an environment with either extra.
 
@@ -167,13 +175,13 @@ The `github` format prints GitHub Actions annotations (see [Use it in CI](https:
 
 JSON output keeps the full local path, home folder included, in `target` and, for `parity mlx`, in `path` and `original_ref`. Check JSON output before you share it. The fields and their types are on [the output contract page](https://github.com/IonDen/mlx-model-doctor/blob/master/docs/output-contract.md).
 
-Exit codes: `0` checks passed (under the fail policy), `1` checks found failures, `2` tool error: a bad target, a missing dependency, or zero checks run.
+Exit codes: `0` checks passed (under the fail policy), `1` checks found failures, `2` tool error: a bad target, a missing or too old dependency, or zero checks run.
 
 ## Smoke load test
 
 `--smoke` loads the model through `mlx-lm` (through `mlx-vlm` with `--plugin vlm`) and generates, to confirm it works. It needs the `[mlx-lm]` extra (`[mlx-vlm]` with `--plugin vlm`) and Apple Silicon. It runs under memory caps worked out from your Mac's memory, and it refuses to load if it cannot install them. With `check hf`, it first downloads the repository snapshot, weights included (without `.py` files), checks it, and loads from that local copy. The smoke result records the snapshot revision. A failed snapshot download is a tool error (exit 2).
 
-`--smoke` runs the model, so run it only on repositories you trust. Before it loads anything, the tool reads the model folder and refuses the load if the repository names its own loader code: a `model_file` in `config.json`. On VLM `--smoke` it also refuses an `auto_map`, `configuration_files` and, for six processor families, a chat template the repository ships itself. There is no option to override this. Versions before 0.10.1 do not refuse; upgrade before you run `--smoke` or `parity mlx` on a repository you do not control.
+`--smoke` runs the model, so run it only on repositories you trust. Before it loads anything, the tool reads the model folder and refuses the load if the repository names its own loader code: a `model_file` in `config.json`. On VLM `--smoke` it also refuses an `auto_map`, `configuration_files` and, for six processor families, a chat template the repository ships itself. There is no option to override this. Versions before 0.10.1 do not refuse; upgrade before you run `--smoke` or `parity mlx` on a repository you do not control. Since 0.11.2 it also refuses to start when the installed transformers is older than 5.17.0 (exit `2`, no report; see the install section).
 
 A refused smoke check fails (exit `1` under the default policy), and the static checks still run. They read only metadata and the safetensors header, so they are the safe way to look at a repository you do not trust. The exact rules are on [the smoke safety page](https://github.com/IonDen/mlx-model-doctor/blob/master/docs/smoke-safety.md).
 
@@ -263,14 +271,14 @@ For a vision-language model, opt into the VLM profile:
     plugin: vlm
 ```
 
-Add `version: "==0.11.1"` to pin the tool to a release; without it the action installs the latest published version.
+Add `version: "==0.11.2"` to pin the tool to a release; without it the action installs the latest published version.
 
 For a model directory you keep in git, validate it on every commit with the pre-commit hook:
 
 ```yaml
 repos:
   - repo: https://github.com/IonDen/mlx-model-doctor
-    rev: v0.11.1
+    rev: v0.11.2
     hooks:
       - id: mlx-model-doctor
         args: ["path/to/model"]
@@ -290,7 +298,7 @@ The checks encode behavior from specific upstream versions (MLX, transformers, s
 
 ## Status
 
-Beta, 0.11.1, released on PyPI. This version changes the README and the pages under `docs/`, not the code: the CLI, exit codes, JSON output and Python API behave as in 0.11.0. See [CHANGELOG.md](https://github.com/IonDen/mlx-model-doctor/blob/master/CHANGELOG.md) for every release and [ROADMAP.md](https://github.com/IonDen/mlx-model-doctor/blob/master/ROADMAP.md) for what is planned.
+Beta, 0.11.2, released on PyPI. This is a security release: it raises the transformers minimum for both extras and closes a hole in how `parity mlx` starts its worker processes. No check, threshold, JSON field or schema changed. See [CHANGELOG.md](https://github.com/IonDen/mlx-model-doctor/blob/master/CHANGELOG.md) for every release and [ROADMAP.md](https://github.com/IonDen/mlx-model-doctor/blob/master/ROADMAP.md) for what is planned.
 
 Questions and shared results go to [GitHub Discussions](https://github.com/IonDen/mlx-model-doctor/discussions); bugs go to [Issues](https://github.com/IonDen/mlx-model-doctor/issues).
 

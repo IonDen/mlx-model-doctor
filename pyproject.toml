@@ -40,11 +40,18 @@ classifiers = [
 dynamic = ["version"]
 dependencies = [
   "huggingface-hub>=1.0",
+  "packaging>=20.9",
 ]
 
+# transformers 5.17.0 is the first release that contains the fixes for these three advisories:
+# GHSA-fgcw-684q-jj6r, GHSA-xrqw-3rrv-vx5w and GHSA-x9r9-c232-4q39. mlx-lm and mlx-vlm
+# still admit older ones.
+# 5.10.1 is the first release you can install outside the stated range of all three (5.10.0 is
+# yanked), and it still lacks one of the fixes: GHSA-x9r9-c232-4q39 lists releases up to 5.8.1
+# and names no fixed release, and its fix (transformers PR 48620) first ships in 5.17.0.
 [project.optional-dependencies]
-mlx-lm = ["mlx-lm>=0.32.0,<0.33", "mlx>=0.32.4,<0.33"]
-mlx-vlm = ["mlx-vlm>=0.6.12,<0.8", "mlx>=0.32.4,<0.33"]
+mlx-lm = ["mlx-lm>=0.32.0,<0.33", "mlx>=0.32.4,<0.33", "transformers>=5.17.0"]
+mlx-vlm = ["mlx-vlm>=0.6.12,<0.8", "mlx>=0.32.4,<0.33", "transformers>=5.17.0"]
 
 [project.urls]
 Homepage = "https://github.com/IonDen/mlx-model-doctor"

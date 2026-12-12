@@ -32,6 +32,7 @@ from mlx_model_doctor.memory import install_mlx_memory_caps
 from mlx_model_doctor.redaction import redact_local_paths, target_model_dirs
 from mlx_model_doctor.report import CheckResult
 from mlx_model_doctor.targets import HfTarget
+from mlx_model_doctor.transformers_floor import require_safe_transformers
 
 if TYPE_CHECKING:
     from mlx_model_doctor.targets import ModelTarget
@@ -491,6 +492,7 @@ def _generation_details(generation: SmokeGeneration) -> dict[str, object]:
 
 
 def _import_optional_dependencies() -> tuple[MlxCoreSmokeModule, MlxLmModule]:
+    require_safe_transformers(extra_name="mlx-lm")
     try:
         mx = importlib.import_module("mlx.core")
     except ImportError as exc:
@@ -530,6 +532,7 @@ def _cwd_file_names() -> set[str]:
 
 
 def _import_vlm_module() -> MlxVlmModule:
+    require_safe_transformers(extra_name="mlx-vlm")
     try:
         vlm = importlib.import_module("mlx_vlm")
     except ImportError as exc:

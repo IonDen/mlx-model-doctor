@@ -198,7 +198,50 @@ def test_build_worker_argv_token_ids_round_trip_through_the_worker_parser() -> N
 def test_subprocess_launcher_default_argv_prefix_targets_the_real_worker_module() -> None:
     launcher = SubprocessLauncher(vocab_size=10)
 
-    assert launcher.argv_prefix == (sys.executable, "-m", "mlx_model_doctor.parity.worker")
+    assert launcher.argv_prefix == (
+        sys.executable,
+        "-P",
+        "-m",
+        "mlx_model_doctor.parity.worker",
+    )
+
+
+def test_a_real_worker_does_not_import_from_the_current_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A module planted in the folder the user stands in never runs in a worker.
+
+    Catches: a worker command without ``-P``, which puts the current folder first on the
+    worker's import path. ``packaging`` is imported before the worker reads its arguments,
+    and the empty token ids are refused before MLX is imported, so no model is loaded.
+    """
+    marker = tmp_path / "planted-module-ran"
+    folder = tmp_path / "downloaded-model"
+    folder.mkdir()
+    (folder / "packaging.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "raise SystemExit('the planted module ran')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(folder)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    spec = _spec(token_ids=())
+
+    # The trap works: without -P the same worker runs the planted module.
+    unprotected = SubprocessLauncher(
+        vocab_size=10,
+        timeout_s=60.0,
+        argv_prefix=(sys.executable, "-m", "mlx_model_doctor.parity.worker"),
+    ).run_one(spec)
+    assert "the planted module ran" in (unprotected.error or "")
+    assert marker.exists()
+    marker.unlink()
+
+    outcome = SubprocessLauncher(vocab_size=10, timeout_s=60.0).run_one(spec)
+
+    assert not marker.exists()
+    # The worker itself started and got as far as its own arguments.
+    assert "token id sequences must not be empty" in (outcome.error or "")
 
 
 def test_subprocess_launcher_detaches_worker_stdin_from_the_parent(

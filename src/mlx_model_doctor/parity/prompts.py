@@ -49,6 +49,7 @@ from mlx_model_doctor.parity.context import TokenizerFingerprint, tokenizer_fing
 from mlx_model_doctor.parity.fixtures import FixtureRef, build_fixture_from_prompts
 from mlx_model_doctor.parity.sources import ResolvedSources, SnapshotDownloader, resolve_sources
 from mlx_model_doctor.redaction import redact_local_paths
+from mlx_model_doctor.transformers_floor import require_safe_transformers
 
 
 class _ChatTemplateTokenizer(Protocol):
@@ -94,10 +95,14 @@ def _default_tokenizer_loader(path: str) -> _ChatTemplateTokenizer:
     that ships custom tokenizer code is an interactive prompt -- never
     trust-on-load.
     """
+    require_safe_transformers(extra_name="mlx-lm")
     try:
         transformers_module = importlib.import_module("transformers")
     except ImportError as exc:
         raise _dependency_error("transformers") from exc
+    if not hasattr(transformers_module, "AutoTokenizer"):
+        # A plain folder of that name imports as an empty namespace package.
+        raise _dependency_error("transformers")
     auto_tokenizer = cast("_AutoTokenizerClass", transformers_module.AutoTokenizer)
     return auto_tokenizer.from_pretrained(path, trust_remote_code=False)
 
@@ -145,6 +150,9 @@ def build_prompts_fixture(
     fingerprint computed from that SAME local path via ``fingerprint_fn``.
 
     Raises:
+        DependencyError: the default ``tokenizer_loader`` would run on a
+            ``transformers`` release older than the supported minimum, or
+            ``transformers`` is not installed.
         ModelDoctorError: ``prompts_path`` is missing, not valid JSON, not a
             non-empty array of well-formed pairs, or ``base_ref`` cannot be
             resolved to a local directory without network access.
@@ -152,6 +160,9 @@ def build_prompts_fixture(
             the prompt-only render (see ``build_fixture_from_prompts``).
     """
     pairs = _read_prompt_pairs(prompts_path)
+    if tokenizer_loader is _default_tokenizer_loader:
+        # Before the base is resolved, so a refused run downloads nothing.
+        require_safe_transformers(extra_name="mlx-lm")
     sources = resolver(
         base_ref, base_ref, base_ref, allow_network=allow_network, downloader=downloader
     )

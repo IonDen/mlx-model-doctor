@@ -51,6 +51,7 @@ from mlx_model_doctor.report import CheckResult, DoctorReport, zero_check_reason
 from mlx_model_doctor.runners.smoke import run_smoke_checks
 from mlx_model_doctor.runners.static import run_static_checks
 from mlx_model_doctor.targets import HfHubProtocol, HfTarget, LocalTarget, ModelTarget
+from mlx_model_doctor.transformers_floor import require_safe_transformers
 
 _ADAPTER_CONFIG_CHECK_ID = "parity/adapter.config_well_formed"
 _TOKENIZER_CHECK_ID = "parity/tokenizer.identity"
@@ -185,10 +186,14 @@ def check_adapter_parity(
     adapter-applied signal comes from the base+adapter reference load only (F1);
     the byte-compare delta map is diagnostic. Worker/IPC failures are folded into
     a returned crash-carrying report; only setup failures (a missing ``mlx-lm``,
-    an unreadable target, an HF source without ``allow_network``) raise
+    a ``transformers`` older than the supported minimum, an unreadable target, an HF
+    source without ``allow_network``) raise
     :class:`~mlx_model_doctor.errors.ModelDoctorError`.
     """
     options = options if options is not None else ParityOptions()
+    if options.launcher is None or isinstance(options.launcher, SubprocessLauncher):
+        # Before the sources are resolved, so a refused run downloads nothing.
+        require_safe_transformers(extra_name="mlx-lm")
     check_options = (
         options.check_options if options.check_options is not None else _default_options()
     )

@@ -300,7 +300,7 @@ def _missing_safetensors_entry(exc: BaseException) -> str | None:
         return None
     try:
         url = response.url
-    except RuntimeError:  # httpx: a response with no request has no URL
+    except RuntimeError:  # httpx and httpx2: a response with no request has no URL
         return None
     path = urlparse(str(url)).path
     if not path.endswith(".safetensors"):

@@ -41,6 +41,7 @@ from mlx_model_doctor.safetensors_header import (
     SafetensorsHeaderError,
     parse_file_header,
 )
+from mlx_model_doctor.transformers_floor import require_safe_transformers
 
 # The mlx-lm LoRA family's fine_tune_type values this worker knows how to validate
 # and score a reference load against. An unrecognized value is "unsupported", never
@@ -494,6 +495,7 @@ class MlxLmWorkerBackend:
                 f"refusing to load {spec.model_path}: {describe_refusal(refusal)} "
                 "No repository code was run."
             )
+        require_safe_transformers(extra_name="mlx-lm")
         mx = _import_mlx_core()
         mlx_lm_module = _import_mlx_lm()
         # The tokenizer resolution a bare `load()` triggers can fall into
@@ -595,6 +597,7 @@ def _import_mlx_core() -> MlxCoreParityModule:
 
 
 def _import_mlx_lm() -> MlxLmParityModule:
+    require_safe_transformers(extra_name="mlx-lm")
     try:
         mlx_lm_module = importlib.import_module("mlx_lm")
     except ImportError as exc:
@@ -705,6 +708,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_dir = str(out_path.parent)
 
+    require_safe_transformers(extra_name="mlx-lm")
     mx = _import_mlx_core()
     wired_gib, memory_gib = install_mlx_memory_caps(cast("MlxMemoryModule", mx))
     if wired_gib <= 0 or memory_gib <= 0:

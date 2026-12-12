@@ -1,3 +1,4 @@
+import importlib
 import json
 import re
 from collections.abc import Sequence
@@ -5,12 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
 import huggingface_hub
 import pytest
 from huggingface_hub.errors import (
     GatedRepoError,
     RemoteEntryNotFoundError,
+    Response,
     SafetensorsParsingError,
 )
 from huggingface_hub.utils import _tqdm as hf_tqdm
@@ -21,6 +22,9 @@ from mlx_model_doctor.safetensors_header import SafetensorsHeaderError
 from mlx_model_doctor.targets import DefaultHfHub, HfTarget, MlxListingMetadata
 from mlx_model_doctor.targets import HfTarget as _HfTargetForST
 from tests.fakes import FakeShardHub, safetensors_bytes, shard_repo, use_fake_home
+
+# The HTTP library the installed huggingface_hub uses: httpx for 1.x, httpx2 for 2.x.
+http_library = importlib.import_module(Response.__module__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,7 +451,7 @@ def test_stale_shard_metadata_network_failure_stays_a_target_error() -> None:
 
 
 def _http_error(cls: type[Exception], status: int, url: str) -> Exception:
-    response = httpx.Response(status, request=httpx.Request("GET", url))
+    response = http_library.Response(status, request=http_library.Request("GET", url))
     return cls(f"{status} Client Error.\n\nfor url: {url}.", response=response)
 
 
@@ -606,10 +610,10 @@ def test_missing_entry_error_without_a_response_stays_a_target_error(
 def test_missing_entry_error_whose_response_has_no_url_stays_a_target_error(
     fake_api: type[_RaisingApi],
 ) -> None:
-    # Bug caught (F4): a response with no request (httpx raises RuntimeError on .url)
+    # Bug caught (F4): a response with no request (it raises RuntimeError on .url)
     # escaping the adapter.
     error = _http_error(RemoteEntryNotFoundError, 404, _SHARD_URL)
-    error.response = httpx.Response(404)
+    error.response = http_library.Response(404)
     fake_api.error = error
 
     with pytest.raises(TargetError):
