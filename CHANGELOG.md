@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2] — 2026-12-24
+
+This release fixes a security issue in `parity mlx` (0.9.0 to 0.11.1), and it
+raises the lowest transformers release that the extras accept to 5.17.0. Upgrade
+if you use `[mlx-lm]` or `[mlx-vlm]`. A fresh install takes the newest
+transformers, which needs huggingface_hub 2.4 or newer. The tool still accepts
+`huggingface-hub>=1.0` and is tested on both major versions. `check local` and
+`check hf` without `--smoke`, and `sample hf`, load no model and behave as
+before.
+
+To upgrade (use `[mlx-vlm]` for that extra):
+
+```bash
+python -m pip install --upgrade "mlx-model-doctor[mlx-lm]" "transformers>=5.17.0"
+```
+
+With uv: `uv add "transformers>=5.17.0" "mlx-model-doctor[mlx-lm]"`.
+
+### Security
+- `parity mlx` worker processes no longer look for Python modules in the folder
+  you run it from. Before, a file such as `mlx_lm.py` ran if it was in the
+  folder you ran `parity mlx` from, for example a downloaded model folder. This
+  affects 0.9.0 to 0.11.1.
+- Both extras now require `transformers>=5.17.0`; before, they set no minimum of
+  their own. 5.17.0 is the first release that contains the fixes for these
+  three advisories about transformers itself:
+  [GHSA-fgcw-684q-jj6r](https://github.com/advisories/GHSA-fgcw-684q-jj6r),
+  [GHSA-xrqw-3rrv-vx5w](https://github.com/advisories/GHSA-xrqw-3rrv-vx5w) and
+  [GHSA-x9r9-c232-4q39](https://github.com/advisories/GHSA-x9r9-c232-4q39).
+- Other transformers advisories exist. As of 2026-12-12 we know of two that
+  5.17.0 does not cover:
+  [GHSA-p9cj-vqc4-6qf6](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) and
+  [GHSA-fv5v-hfxp-5379](https://github.com/advisories/GHSA-fv5v-hfxp-5379).
+  5.25.0 is the first release that contains fixes for both. It needs
+  huggingface_hub 2.4 or newer, so requiring it would shut out environments that
+  hold huggingface_hub below 2. If nothing in your environment holds
+  huggingface_hub back, use transformers 5.25.0 or newer; a fresh install
+  already gets it.
+- `--smoke` (text and VLM), `parity mlx` and the matching Python calls check the
+  installed transformers first. Below 5.17.0, or when the version cannot be
+  read, they print one `Error:` line that names the upgrade command and exit
+  `2`, with no report. No model snapshot is downloaded and nothing is loaded.
+  With `check hf --smoke`, the static checks have already read config files
+  from the Hub. Python raises `DependencyError`.
+
+### Changed
+- `packaging>=20.9` is now a declared dependency; huggingface_hub already
+  installs it.
+- No check, threshold, JSON field or schema changed.
+
 ## [0.11.1] — 2026-11-28
 
 This release changes documentation only. The CLI, exit codes, JSON output,

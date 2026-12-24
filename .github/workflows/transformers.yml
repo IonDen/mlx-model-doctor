@@ -1,0 +1,226 @@
+name: transformers
+# Both extras set a lowest transformers release and no highest one, so a new transformers
+# release reaches users the day it comes out. ci.yml installs neither extra and cannot see
+# that. This workflow builds the wheel, installs it with both extras and runs the tests on the
+# lowest release the extras allow and on the newest one. It resolves from PyPI and never reads
+# uv.lock. GitHub turns a schedule off after 60 days without repository activity; it is turned
+# on again in the Actions tab.
+on:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/transformers.yml
+      - pyproject.toml
+      - src/**
+      - tests/**
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Named explicitly so that a failure inside a pipe fails the step.
+    shell: bash
+
+jobs:
+  test:
+    name: ${{ matrix.release }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [lowest, newest]
+    env:
+      RELEASE: ${{ matrix.release }}
+      EXTRAS: mlx-lm mlx-vlm
+      # uv works on the interpreter that setup-python puts on PATH.
+      UV_SYSTEM_PYTHON: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The version comes from the git tags.
+          fetch-depth: 0
+          # The steps below run whatever PyPI serves that day: keep no token on disk for them.
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install uv and packaging
+        run: python -m pip install uv packaging
+
+      - name: Read the lowest transformers release from pyproject.toml
+        shell: python
+        run: |
+          import os
+          import tomllib
+          from pathlib import Path
+
+          from packaging.requirements import Requirement
+
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+          floors = {
+              extra: [
+                  spec.version
+                  for entry in map(Requirement, project["optional-dependencies"][extra])
+                  if entry.name == "transformers"
+                  for spec in entry.specifier
+                  if spec.operator == ">="
+              ]
+              for extra in os.environ["EXTRAS"].split()
+          }
+          found = {version for versions in floors.values() for version in versions}
+          if len(found) != 1 or not all(floors.values()):
+              raise SystemExit(f"every extra needs the same transformers>= requirement: {floors}")
+          floor = found.pop()
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
+              env.write(f"FLOOR={floor}\n")
+          print(f"the lowest transformers release is {floor}")
+
+      - name: Build the wheel
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          wheels=("$RUNNER_TEMP"/dist/*.whl)
+          echo "WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
+
+      # Before anything else is installed: each extra alone, as pip and as uv resolve it.
+      - name: Resolve each extra from the wheel with pip and uv
+        run: |
+          for extra in $EXTRAS; do
+            requirement="mlx-model-doctor[$extra] @ file://$WHEEL"
+            echo "pip: $extra"
+            python -m pip install --dry-run --ignore-installed --quiet \
+              --report "$RUNNER_TEMP/pip-$extra.json" "$requirement"
+            echo "uv: $extra"
+            echo "$requirement" | uv pip compile --quiet - --output-file "$RUNNER_TEMP/uv-$extra.txt"
+          done
+      - name: Each resolution has a supported transformers
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          from packaging.requirements import Requirement
+          from packaging.version import Version
+
+          temp, floor = Path(os.environ["RUNNER_TEMP"]), Version(os.environ["FLOOR"])
+          failed = False
+          for extra in os.environ["EXTRAS"].split():
+              report = json.loads((temp / f"pip-{extra}.json").read_text(encoding="utf-8"))
+              by_pip = {
+                  item["metadata"]["name"]: item["metadata"]["version"] for item in report["install"]
+              }
+              lines = (temp / f"uv-{extra}.txt").read_text(encoding="utf-8").splitlines()
+              by_uv = dict(line.split(" ")[0].split("==") for line in lines if "==" in line.split(" ")[0])
+              for tool, versions in (("pip", by_pip), ("uv", by_uv)):
+                  resolved = versions.get("transformers")
+                  print(f"{tool} resolves [{extra}] to transformers {resolved}")
+                  if resolved is None or Version(resolved) < floor:
+                      print(f"::error::{tool} resolves [{extra}] to transformers {resolved}, not {floor} or newer")
+                      failed = True
+          raise SystemExit(failed)
+
+      # One resolution for everything, so the test tools cannot move an upstream package later.
+      - name: Install the wheel with both extras and the test tools
+        run: |
+          transformers=transformers
+          if [ "$RELEASE" = lowest ]; then transformers="transformers==$FLOOR"; fi
+          uv pip install --group test \
+            "mlx-model-doctor[${EXTRAS// /,}] @ file://$WHEEL" "$transformers"
+      - name: Print the versions
+        run: uv pip list
+
+      - name: transformers is exactly the lowest release
+        if: matrix.release == 'lowest'
+        shell: python
+        run: |
+          import os
+          from importlib.metadata import version
+
+          floor, installed = os.environ["FLOOR"], version("transformers")
+          if installed != floor:
+              raise SystemExit(
+                  f"transformers {installed} is installed, not {floor}: this run would not test "
+                  "the lowest release the extras allow"
+              )
+          print(f"transformers {installed} is the lowest release the extras allow")
+      - name: Download the list of transformers releases
+        if: matrix.release == 'newest'
+        run: curl -fsSL --retry 3 https://pypi.org/pypi/transformers/json -o "$RUNNER_TEMP/transformers.json"
+      - name: transformers is the newest release
+        if: matrix.release == 'newest'
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          from importlib.metadata import version
+          from pathlib import Path
+
+          from packaging.version import Version
+
+          listing = Path(os.environ["RUNNER_TEMP"]) / "transformers.json"
+          releases = json.loads(listing.read_text(encoding="utf-8"))["releases"]
+          newest = max(
+              Version(release)
+              for release, files in releases.items()
+              if not Version(release).is_prerelease and any(not file["yanked"] for file in files)
+          )
+          installed = Version(version("transformers"))
+          if installed != newest:
+              # Ask for the newest release by number: the resolver then names what rules it out.
+              extras = os.environ["EXTRAS"].replace(" ", ",")
+              wanted = f"mlx-model-doctor[{extras}] @ file://{os.environ['WHEEL']}\ntransformers=={newest}\n"
+              answer = subprocess.run(
+                  ["uv", "pip", "compile", "--quiet", "-"],
+                  input=wanted,
+                  capture_output=True,
+                  text=True,
+              )
+              reason = answer.stderr if answer.returncode else (
+                  "No requirement rules it out. It may have come out during this run: run the job again."
+              )
+              raise SystemExit(f"transformers {installed} is installed, not the newest {newest}.\n{reason}")
+          print(f"transformers {installed} is the newest release")
+
+      # pytest puts the repository root on the import path, never src/, so the tests import the
+      # installed package. The lookup here uses the same path; an editable install fails it.
+      - name: The tests import the installed wheel
+        shell: python
+        run: |
+          import os
+          import sys
+          import sysconfig
+          from importlib.util import find_spec
+          from pathlib import Path
+
+          sys.path.insert(0, os.getcwd())
+          found = Path(find_spec("mlx_model_doctor").origin).resolve()
+          if not found.is_relative_to(Path(sysconfig.get_path("purelib")).resolve()):
+              raise SystemExit(f"the tests would import {found}, not the installed wheel")
+          print(f"the tests import {found}")
+      - name: Import mlx_lm and mlx_vlm
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: |
+          python -c "import mlx_lm"
+          python -c "import mlx_vlm"
+      - name: Default test suite
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest -m "not benchmark and not network and not gpu and not smoke"
+      # These compare our calls with the installed packages. They import MLX and load no model.
+      # They skip when a package is missing or too old, and a skip is green: here it is an error.
+      - name: Upstream surface and tokenizer tests, none skipped
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: |
+          python -m pytest -rs tests/test_upstream_surface.py tests/test_real_transformers_tokenizer.py \
+            | tee "$RUNNER_TEMP/upstream.txt"
+          if grep "^SKIPPED" "$RUNNER_TEMP/upstream.txt"; then
+            echo "::error::a test that must run here was skipped"
+            exit 1
+          fi

@@ -263,8 +263,8 @@ class FakeShardHub:
     ``model.safetensors`` first, else every shard ``model.safetensors.index.json`` names,
     else not a safetensors repo. A named shard that is absent raises the header error
     the real adapter maps a 404 to. Index values are fetched dot-normalized, as the real
-    request is: ``hf_hub_url`` keeps ``/`` (``file_download.py:277``) and httpx drops
-    ``.``/``..`` URL segments (``httpx/_urlparse.py:447`` ``normalize_path``); the
+    request is: ``hf_hub_url`` keeps ``/``, and the HTTP library (httpx for
+    huggingface_hub 1.x, httpx2 for 2.x) drops ``.``/``..`` URL segments; the
     returned ``files_metadata`` is keyed by the raw value, as huggingface_hub keys it.
     """
 

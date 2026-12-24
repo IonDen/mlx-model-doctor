@@ -6,6 +6,7 @@ so the build does not depend on git tags. The build's vcs hook rewrites
 ``src/mlx_model_doctor/_version.py`` in place, so the fixture saves and restores it.
 """
 
+import email
 import os
 import subprocess
 import sys
@@ -193,3 +194,39 @@ def test_runtime_extras_admit_the_supported_upstream_lines(
         assert spec.contains(version), f"[{extra}] {package}{spec} rejects supported {version}"
     for version in rejected:
         assert not spec.contains(version), f"[{extra}] {package}{spec} admits untested {version}"
+
+
+def _wheel_requirements(wheel: Path) -> list[Requirement]:
+    with zipfile.ZipFile(wheel) as zf:
+        (name,) = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+        message = email.message_from_bytes(zf.read(name))
+    return [Requirement(entry) for entry in message.get_all("Requires-Dist", [])]
+
+
+@pytest.mark.parametrize("extra", ["mlx-lm", "mlx-vlm"])
+def test_wheel_metadata_carries_the_transformers_floor(
+    built_artifacts: tuple[Path, Path], extra: str
+) -> None:
+    # Bug: an extra installs without the floor, so pip keeps an old transformers.
+    _sdist, wheel = built_artifacts
+    specifiers = [
+        str(requirement.specifier)
+        for requirement in _wheel_requirements(wheel)
+        if requirement.name == "transformers"
+        and requirement.marker is not None
+        and requirement.marker.evaluate({"extra": extra})
+    ]
+    assert specifiers == [">=5.17.0"]
+
+
+def test_wheel_metadata_requires_packaging_in_the_base_install(
+    built_artifacts: tuple[Path, Path],
+) -> None:
+    # Bug: the version check imports packaging, and a base install does not declare it.
+    _sdist, wheel = built_artifacts
+    specifiers = [
+        str(requirement.specifier)
+        for requirement in _wheel_requirements(wheel)
+        if requirement.name == "packaging" and requirement.marker is None
+    ]
+    assert specifiers == [">=20.9"]
