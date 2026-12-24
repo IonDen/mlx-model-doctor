@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.2] — 2026-12-13
+## [0.11.2] — 2026-12-24
 
 This release fixes a security issue in `parity mlx` (0.9.0 to 0.11.1), and it
 raises the lowest transformers release that the extras accept to 5.17.0. Upgrade

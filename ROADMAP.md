@@ -5,7 +5,7 @@ as priorities change.
 
 ## Released
 
-- **v0.11.2** (2026-12-13) — security release: both extras now need
+- **v0.11.2** (2026-12-24) — security release: both extras now need
   `transformers>=5.17.0`, `--smoke` and `parity mlx` refuse to load below it
   (exit 2), and `parity mlx` workers no longer import modules from the folder
   you run the command in.
