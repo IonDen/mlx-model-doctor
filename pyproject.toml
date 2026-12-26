@@ -51,7 +51,7 @@ dependencies = [
 # and names no fixed release, and its fix (transformers PR 48620) first ships in 5.17.0.
 [project.optional-dependencies]
 mlx-lm = ["mlx-lm>=0.32.0,<0.33", "mlx>=0.32.4,<0.34", "transformers>=5.17.0"]
-mlx-vlm = ["mlx-vlm>=0.6.12,<0.8", "mlx>=0.32.4,<0.34", "transformers>=5.17.0"]
+mlx-vlm = ["mlx-vlm>=0.6.12,<0.9", "mlx>=0.32.4,<0.34", "transformers>=5.17.0"]
 
 [project.urls]
 Homepage = "https://github.com/IonDen/mlx-model-doctor"

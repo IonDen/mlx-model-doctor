@@ -6,8 +6,8 @@ same shipped-shard set. One case differs on purpose: an index that fails for an 
 entry (a ``..`` or absolute value) still lets the header read the shipped shards.
 
 Why a stale root index is not missing weights: MLX loaders do not follow it.
-mlx-vlm 0.6.12 and 0.7.10 ``load_model`` keeps only the index-named shards that exist
-and, when none remain, falls back to a ``*.safetensors`` glob that skips
+mlx-vlm 0.6.12, 0.7.10, 0.7.12 and 0.8.6 ``load_model`` keeps only the index-named shards
+that exist and, when none remain, falls back to a ``*.safetensors`` glob that skips
 ``consolidated.safetensors``. mlx-lm 0.31.3 and 0.32.2 ``load_model`` globs
 ``model*.safetensors`` at the repo root and never reads the index. So a shard counts as
 shipped only when both globs pick it up. Index-following loaders and
@@ -16,7 +16,9 @@ shipped only when both globs pick it up. Index-following loaders and
 
 # Sources, read 2026-10-24: mlx-vlm ``mlx_vlm/utils.py`` ``load_model`` keeps a shard when
 # ``(model_path / shard).exists()``; mlx-lm ``mlx_lm/utils.py`` ``load_model`` globs at
-# line 316 (0.31.3) and line 449 (0.32.2).
+# line 316 (0.31.3) and line 449 (0.32.2). mlx-vlm was read again on 2026-12-26: 0.7.12
+# (lines 414-435) and 0.8.6 (lines 430-452) do the same, and when 0.8.6 falls back to the
+# glob it also refuses a tensor name that two files share (line 484).
 
 import fnmatch
 import json
@@ -29,7 +31,7 @@ SAFETENSORS_SUFFIX = ".safetensors"
 SAFETENSORS_INDEX_SUFFIX = ".safetensors.index.json"
 STANDARD_ROOT_INDEX = "model.safetensors.index.json"
 LOADER_SHARD_GLOB = "model*.safetensors"  # mlx-lm 0.31.3 and 0.32.2 load_model glob
-CONSOLIDATED_SHARD = "consolidated.safetensors"  # skipped by mlx-vlm 0.6.12 and 0.7.10 fallback
+CONSOLIDATED_SHARD = "consolidated.safetensors"  # skipped by the mlx-vlm fallback, see above
 # The most shipped shards whose headers a stale-index read fetches (one request each).
 _MAX_SHIPPED_SHARDS = 512
 # The most absent shard names a message lists before summarizing the rest.

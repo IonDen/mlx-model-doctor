@@ -393,10 +393,14 @@ SURVEYED_RENDERER_MODULES = {
     "models/kimi_vl/processing_kimi_vl.py": "kimi_vl",
     "models/locateanything/processing_locateanything.py": "locateanything",
 }
-# Surveyed in the same pass and not a renderer: 0.7.12 server code that only calls
-# Environment(...).parse(template) (it parses, never renders) and that load() does not
-# import.
+# Surveyed in the same passes and not a renderer: server code that only calls
+# Environment(...).parse(template) (0.7.12 to 0.8.6, line 25: it parses, never renders)
+# and that load() does not import.
 SURVEYED_NON_RENDERING_MODULES = frozenset({"server/model_discovery.py"})
+# Surveyed on 0.8.5 and 0.8.6 (2026-12-26), absent up to 0.8.4: the shared renderer, which builds
+# jinja2's ImmutableSandboxedEnvironment (line 80). _sandbox_problems checks that it
+# still does.
+SURVEYED_SANDBOXED_MODULES = frozenset({"models/chat_template.py"})
 
 _UNSANDBOXED_JINJA = re.compile(
     r"\bTemplate\(|\bEnvironment\(|\.from_string\(|\bimport jinja2\b|\bfrom jinja2\b"
@@ -409,13 +413,97 @@ def _unsandboxed_jinja_modules(root: Path) -> list[str]:
     An import counts, so a renderer reached through an alias (``import jinja2 as j``,
     ``from jinja2 import Template as T``) is not missed. ``SandboxedEnvironment(`` does
     not match: ``Environment`` is not a word there. A module that imports jinja2 only to
-    sandbox it would match; none does in the surveyed releases.
+    sandbox it matches too; the surveyed ones are SURVEYED_SANDBOXED_MODULES.
     """
     return sorted(
         path.relative_to(root).as_posix()
         for path in root.rglob("*.py")
         if _UNSANDBOXED_JINJA.search(path.read_text(encoding="utf-8"))
     )
+
+
+def _unsurveyed_jinja_modules(root: Path) -> list[str]:
+    """Return the modules under ``root`` that use jinja2 and are not in the survey."""
+    surveyed = (
+        set(SURVEYED_RENDERER_MODULES) | SURVEYED_NON_RENDERING_MODULES | SURVEYED_SANDBOXED_MODULES
+    )
+    return [m for m in _unsandboxed_jinja_modules(root) if m not in surveyed]
+
+
+_SANDBOX_CLASSES = ("SandboxedEnvironment", "ImmutableSandboxedEnvironment")
+# What a sandboxed module may use of jinja2 itself: none of these can render a template.
+_NON_RENDERING_JINJA_ATTRIBUTES = frozenset({"__version__", "exceptions", "utils"})
+
+
+def _sandbox_problems(source: str) -> list[str]:
+    """Return why ``source`` may render outside jinja2's sandbox; empty when it does not.
+
+    Checked: the sandbox classes are the only names it imports from jinja2, it uses only
+    the non-rendering attributes of the ``jinja2`` module, it defines no class on a sandbox
+    class, and it creates one of the sandbox classes itself. Not checked: code that reaches
+    jinja2 in another way (a sibling module, ``importlib``, a changed instance).
+    """
+    nodes = list(ast.walk(ast.parse(source)))
+    problems: set[str] = set()
+    sandbox_names: set[str] = set()
+    jinja_names: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "jinja2":
+                    jinja_names.add(alias.asname or alias.name)
+                elif alias.name.startswith("jinja2."):
+                    problems.add(f"imports the module {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "jinja2":
+            for alias in node.names:
+                if node.module == "jinja2.sandbox" and alias.name in _SANDBOX_CLASSES:
+                    sandbox_names.add(alias.asname or alias.name)
+                else:
+                    problems.add(f"imports {alias.name} from {node.module}")
+    attributes = [
+        node
+        for node in nodes
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in jinja_names
+    ]
+    problems.update(
+        f"uses jinja2.{node.attr}"
+        for node in attributes
+        if node.attr not in _NON_RENDERING_JINJA_ATTRIBUTES
+    )
+    module_uses = [node for node in nodes if isinstance(node, ast.Name) and node.id in jinja_names]
+    if len(module_uses) != len(attributes):
+        problems.add("uses jinja2 other than through an attribute")
+    subclasses = {
+        f"defines {node.name} on {base.id}"
+        for node in nodes
+        if isinstance(node, ast.ClassDef)
+        for base in node.bases
+        if isinstance(base, ast.Name) and base.id in sandbox_names
+    }
+    problems |= subclasses
+    creates_sandbox = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in sandbox_names
+        for node in nodes
+    )
+    # A subclass is already reported by name, so its own instances need no second report.
+    missing = (
+        [] if creates_sandbox or subclasses else [f"creates no {' or '.join(_SANDBOX_CLASSES)}"]
+    )
+    return sorted(problems) + missing
+
+
+def _surveyed_sandbox_problems(root: Path) -> list[str]:
+    """Return the sandbox problems of each surveyed sandboxed module ``root`` has."""
+    return [
+        f"{module} {problem}"
+        for module in sorted(SURVEYED_SANDBOXED_MODULES)
+        if (root / module).exists()
+        for problem in _sandbox_problems((root / module).read_text(encoding="utf-8"))
+    ]
 
 
 def test_the_surveyed_renderer_modules_back_exactly_the_renderer_table() -> None:
@@ -453,6 +541,205 @@ def test_the_jinja_scan_finds_plain_renderers_and_skips_the_sandbox(tmp_path: Pa
     ]
 
 
+# The shape of mlx-vlm 0.8.6 models/chat_template.py: a lazy import, a version check, a
+# helper that raises jinja2's own error, and one sandboxed environment.
+_SANDBOXED_RENDERER = """
+def _env():
+    import jinja2
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+    if jinja2.__version__ < "3.1.6":
+        raise ImportError("jinja2 is too old")
+
+    class Namespace(jinja2.utils.Namespace):
+        def refuse(self, message):
+            raise jinja2.exceptions.SecurityError(message)
+
+    return ImmutableSandboxedEnvironment(extensions=["jinja2.ext.loopcontrols"])
+
+
+def render_chat_template(chat_template, **context):
+    return _env().from_string(chat_template).render(**context)
+"""
+
+
+def test_the_survey_flags_a_new_plain_renderer_next_to_the_surveyed_modules(
+    tmp_path: Path,
+) -> None:
+    # Bug caught: the sandboxed module is exempted by file name, or the exemption covers
+    # its importers, so a new processor with its own plain renderer is not reported.
+    files = {
+        "models/chat_template.py": _SANDBOXED_RENDERER,
+        "models/kimi_vl/processing_kimi_vl.py": "from jinja2 import Template\n",
+        "models/new_vl/chat_template.py": "from jinja2 import Template\nTemplate(t).render()\n",
+        "models/new_vl/processing_new_vl.py": (
+            "from ..chat_template import render_chat_template\n"
+            "import jinja2\n"
+            "jinja2.Environment().from_string(t).render()\n"
+        ),
+        "server/model_discovery.py": "from jinja2 import Environment\nEnvironment().parse(t)\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+    found = _unsurveyed_jinja_modules(tmp_path)
+
+    assert found == ["models/new_vl/chat_template.py", "models/new_vl/processing_new_vl.py"]
+
+
+_SANDBOX_IMPORT = "from jinja2.sandbox import ImmutableSandboxedEnvironment"
+
+# One change to _SANDBOXED_RENDERER per case, and what the check must say about it.
+LOST_SANDBOXES = [
+    pytest.param(
+        _SANDBOX_IMPORT,
+        "from jinja2 import Environment as ImmutableSandboxedEnvironment",
+        [
+            "imports Environment from jinja2",
+            "creates no SandboxedEnvironment or ImmutableSandboxedEnvironment",
+        ],
+        id="a-plain-environment-under-the-sandbox-name",
+    ),
+    pytest.param(
+        "return ImmutableSandboxedEnvironment(",
+        "return jinja2.Environment(",
+        [
+            "uses jinja2.Environment",
+            "creates no SandboxedEnvironment or ImmutableSandboxedEnvironment",
+        ],
+        id="a-plain-environment-with-the-sandbox-still-imported",
+    ),
+    pytest.param(
+        "def render_chat_template(chat_template, **context):\n",
+        "def render_chat_template(chat_template, **context):\n"
+        "    from jinja2 import Template as T\n"
+        "    if context.get('fast'):\n"
+        "        return T(chat_template).render(**context)\n",
+        ["imports Template from jinja2"],
+        id="a-second-plain-route-beside-the-sandbox",
+    ),
+    pytest.param(
+        "import jinja2\n",
+        "import jinja2 as j2\n    jinja2 = j2\n    plain = j2.Template\n",
+        ["uses jinja2 other than through an attribute", "uses jinja2.Template"],
+        id="a-plain-template-through-a-module-alias",
+    ),
+    pytest.param(
+        "import jinja2\n",
+        "import jinja2\n    import jinja2.environment as plain\n",
+        ["imports the module jinja2.environment"],
+        id="a-jinja2-submodule-import",
+    ),
+    pytest.param(
+        _SANDBOX_IMPORT,
+        "from jinja2.sandbox import ImmutableSandboxedEnvironment, unsafe",
+        ["imports unsafe from jinja2.sandbox"],
+        id="another-name-from-the-sandbox-module",
+    ),
+    pytest.param(
+        "    return ImmutableSandboxedEnvironment(",
+        "    class Loose(ImmutableSandboxedEnvironment):\n"
+        "        def is_safe_attribute(self, *args):\n"
+        "            return True\n\n"
+        "    return Loose(",
+        ["defines Loose on ImmutableSandboxedEnvironment"],
+        id="a-subclass-that-can-loosen-the-sandbox",
+    ),
+    # Bug caught: a subclass goes unnoticed as long as the plain sandbox class is created too.
+    pytest.param(
+        "    return ImmutableSandboxedEnvironment(",
+        "    class Loose(ImmutableSandboxedEnvironment):\n"
+        "        def is_safe_attribute(self, *args):\n"
+        "            return True\n\n"
+        "    unused = ImmutableSandboxedEnvironment()\n"
+        "    return Loose(",
+        ["defines Loose on ImmutableSandboxedEnvironment"],
+        id="a-subclass-beside-the-plain-sandbox",
+    ),
+]
+
+
+@pytest.mark.parametrize(("old", "new", "problems"), LOST_SANDBOXES)
+def test_a_surveyed_module_that_leaves_the_sandbox_is_reported(
+    old: str, new: str, problems: list[str], tmp_path: Path
+) -> None:
+    # Bug caught: the check looks for the sandbox's name only, so a surveyed module that
+    # renders with a plain Template or Environment keeps its exemption from the scan.
+    changed = _SANDBOXED_RENDERER.replace(old, new, 1)
+    assert changed != _SANDBOXED_RENDERER, "the case changes nothing"
+    module = tmp_path / "models" / "chat_template.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(changed, encoding="utf-8")
+
+    found = _surveyed_sandbox_problems(tmp_path)
+
+    assert found == [f"models/chat_template.py {problem}" for problem in problems]
+
+
+@pytest.mark.parametrize("cls", ["ImmutableSandboxedEnvironment", "SandboxedEnvironment"])
+def test_a_surveyed_module_that_renders_in_the_sandbox_has_no_problem(
+    cls: str, tmp_path: Path
+) -> None:
+    # Bug caught: the check refuses one of jinja2's two sandbox classes, or the version
+    # and error helpers beside them, so it fails on every run and stops meaning anything.
+    module = tmp_path / "models" / "chat_template.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        _SANDBOXED_RENDERER.replace("ImmutableSandboxedEnvironment", cls), encoding="utf-8"
+    )
+
+    assert _surveyed_sandbox_problems(tmp_path) == []
+
+
+def _missing_sandboxed_modules(root: Path, release: str) -> list[str]:
+    """Return a problem per surveyed sandboxed module that ``release`` should have and lacks.
+
+    mlx-vlm has the shared renderer since 0.8.5; an older release has none to miss.
+    """
+    if Version(release) < Version("0.8.5"):
+        return []
+    return [
+        f"{m} is missing" for m in sorted(SURVEYED_SANDBOXED_MODULES) if not (root / m).exists()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("release", "present", "problems"),
+    [
+        # Bug caught: every release is asked for the module, so the lowest versions fail.
+        pytest.param("0.8.4", False, [], id="0.8.4-absent"),
+        # Bug caught: the bound is one release too high (> for >=), or nothing is asked for.
+        pytest.param("0.8.5", False, ["models/chat_template.py is missing"], id="0.8.5-absent"),
+        # Bug caught: releases are compared as text, so 0.10 sorts below 0.8.5.
+        pytest.param("0.10.0", False, ["models/chat_template.py is missing"], id="0.10.0-absent"),
+        # Bug caught: the module is reported without a look at the folder.
+        pytest.param("0.8.5", True, [], id="0.8.5-present"),
+    ],
+)
+def test_the_shared_renderer_may_be_absent_only_below_0_8_5(
+    release: str, present: bool, problems: list[str], tmp_path: Path
+) -> None:
+    if present:
+        (tmp_path / "models").mkdir()
+        (tmp_path / "models" / "chat_template.py").write_text(_SANDBOXED_RENDERER, "utf-8")
+
+    assert _missing_sandboxed_modules(tmp_path, release) == problems
+
+
+def test_the_installed_shared_renderer_renders_in_the_jinja_sandbox() -> None:
+    # Bug caught: an mlx-vlm release inside the admitted range moves its shared chat
+    # template renderer out of jinja2's sandbox, or to another file; the scan below skips
+    # that module, so nothing else notices. Releases up to 0.8.4 have no such module and pass.
+    spec = importlib.util.find_spec("mlx_vlm")
+    if spec is None or spec.origin is None:
+        pytest.skip("mlx_vlm is not installed; install the [mlx-vlm] extra to run this test")
+    root = Path(spec.origin).parent
+
+    problems = _missing_sandboxed_modules(root, version("mlx-vlm"))
+    assert problems + _surveyed_sandbox_problems(root) == []
+
+
 def test_mlx_vlm_has_no_jinja_renderer_outside_the_surveyed_modules() -> None:
     # Bug caught: an mlx-vlm release inside the admitted range adds a processor that
     # renders the repository's chat template with a plain jinja2 Template or
@@ -460,13 +747,11 @@ def test_mlx_vlm_has_no_jinja_renderer_outside_the_surveyed_modules() -> None:
     spec = importlib.util.find_spec("mlx_vlm")
     if spec is None or spec.origin is None:
         pytest.skip("mlx_vlm is not installed; install the [mlx-vlm] extra to run this test")
-    root = Path(spec.origin).parent
-    surveyed = set(SURVEYED_RENDERER_MODULES) | SURVEYED_NON_RENDERING_MODULES
 
-    unsurveyed = [m for m in _unsandboxed_jinja_modules(root) if m not in surveyed]
+    unsurveyed = _unsurveyed_jinja_modules(Path(spec.origin).parent)
 
     assert not unsurveyed, (
-        f"mlx_vlm modules call a plain jinja2 renderer outside the surveyed set: "
+        f"mlx_vlm modules use jinja2 outside the surveyed set: "
         f"{unsurveyed}; the renderer table (VLM_TEMPLATE_RENDERERS) needs a fresh survey"
     )
 
@@ -667,6 +952,7 @@ def _module_of_family(family: str) -> str:
     "test",
     [
         test_mlx_vlm_has_no_jinja_renderer_outside_the_surveyed_modules,
+        test_the_installed_shared_renderer_renders_in_the_jinja_sandbox,
         test_every_mlx_vlm_registration_of_a_renderer_processor_is_in_the_table,
     ],
     ids=lambda t: t.__name__,
