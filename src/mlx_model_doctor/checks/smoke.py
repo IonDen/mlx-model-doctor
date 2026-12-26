@@ -38,9 +38,9 @@ if TYPE_CHECKING:
     from mlx_model_doctor.targets import ModelTarget
 
 # The files each loader would download for a Hub repo id, minus "*.py": mlx-lm 0.32.2
-# utils.DEFAULT_ALLOW_PATTERNS (the 0.31.3 list) and mlx-vlm 0.7.12 utils.get_model_path
-# (read 2026-11-16; 0.7.x adds "*.jsonl" to the 0.6.12 list, which plamo2vl's
-# tokenizer.jsonl needs). tests/test_upstream_surface.py compares both lists with the
+# utils.DEFAULT_ALLOW_PATTERNS (the 0.31.3 list) and mlx-vlm 0.8.6 utils.get_model_path
+# (read 2026-12-26, the same list as 0.7.12; 0.7.x adds "*.jsonl" to the 0.6.12 list, which
+# plamo2vl's tokenizer.jsonl needs). tests/test_upstream_surface.py compares both lists with the
 # installed loaders. The smoke load runs from this local snapshot. The download does not fetch .py files; the folder
 # may still hold some from an earlier full download, which is why the guard reads it.
 _MLX_LM_SNAPSHOT_PATTERNS = (
@@ -325,12 +325,14 @@ class MlxLmSmokeCheck:
 
 
 # Checked against mlx-vlm 0.6.12 with ``inspect.signature`` on the installed package, and
-# against 0.7.12 by tests/test_upstream_surface.py on 2026-11-16 (the same signatures).
+# against 0.7.12 and 0.8.6 by tests/test_upstream_surface.py on 2026-12-26. The parameters
+# declared here are the same in all three; 0.8.6 ``load`` adds ``sharding_group`` and
+# ``progress_callback``, which this backend does not pass.
 class MlxVlmModule(Protocol):
     """mlx-vlm API surface used by the VLM smoke backend.
 
-    Signatures checked against mlx-vlm 0.7.12 by the test suite and, earlier, against
-    0.6.12 with ``inspect.signature``. ``load`` and ``generate`` accept many more parameters via
+    Signatures checked against mlx-vlm 0.7.12 and 0.8.6 by the test suite and, earlier,
+    against 0.6.12 with ``inspect.signature``. ``load`` and ``generate`` accept many more parameters via
     ``**kwargs`` than declared here; only the ones this backend passes are part of this Protocol.
     ``apply_chat_template`` takes a model-config argument (``processor, config, prompt, ...``),
     not just a processor and a prompt.

@@ -1,10 +1,13 @@
 name: transformers
 # Both extras set a lowest transformers release and no highest one, so a new transformers
 # release reaches users the day it comes out. ci.yml installs neither extra and cannot see
-# that. This workflow builds the wheel, installs it with both extras and runs the tests on the
-# lowest release the extras allow and on the newest one. It resolves from PyPI and never reads
-# uv.lock. GitHub turns a schedule off after 60 days without repository activity; it is turned
-# on again in the Actions tab.
+# that. This workflow builds the wheel, installs it with both extras and runs the tests in
+# three jobs:
+#   lowest               the lowest mlx, mlx-lm, mlx-vlm and transformers the extras allow
+#   lowest-transformers  the lowest transformers with the newest of the rest
+#   newest               the newest transformers with the newest of the rest
+# It resolves from PyPI and never reads uv.lock. GitHub turns a schedule off after 60 days
+# without repository activity; it is turned on again in the Actions tab.
 on:
   schedule:
     - cron: "47 4 * * *"
@@ -32,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [lowest, newest]
+        release: [lowest, lowest-transformers, newest]
     env:
       RELEASE: ${{ matrix.release }}
       EXTRAS: mlx-lm mlx-vlm
@@ -51,7 +54,7 @@ jobs:
       - name: Install uv and packaging
         run: python -m pip install uv packaging
 
-      - name: Read the lowest transformers release from pyproject.toml
+      - name: Read the lowest releases from pyproject.toml
         shell: python
         run: |
           import os
@@ -61,23 +64,25 @@ jobs:
           from packaging.requirements import Requirement
 
           project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
-          floors = {
-              extra: [
-                  spec.version
-                  for entry in map(Requirement, project["optional-dependencies"][extra])
-                  if entry.name == "transformers"
-                  for spec in entry.specifier
-                  if spec.operator == ">="
-              ]
-              for extra in os.environ["EXTRAS"].split()
-          }
-          found = {version for versions in floors.values() for version in versions}
-          if len(found) != 1 or not all(floors.values()):
-              raise SystemExit(f"every extra needs the same transformers>= requirement: {floors}")
-          floor = found.pop()
+          floors, problems = {}, []
+          for extra in os.environ["EXTRAS"].split():
+              entries = [Requirement(entry) for entry in project["optional-dependencies"][extra]]
+              for name in sorted({extra, "mlx", "transformers"} - {entry.name for entry in entries}):
+                  problems.append(f"[{extra}] does not require {name}")
+              for entry in entries:
+                  lowest = [spec.version for spec in entry.specifier if spec.operator == ">="]
+                  if len(lowest) != 1:
+                      problems.append(f"[{extra}] needs one >= for {entry.name}: {entry}")
+                  elif floors.setdefault(entry.name, lowest[0]) != lowest[0]:
+                      problems.append(
+                          f"[{extra}] has {entry.name}>={lowest[0]}, another extra has >={floors[entry.name]}"
+                      )
+          if problems:
+              raise SystemExit("; ".join(problems))
+          pins = " ".join(f"{name}=={version}" for name, version in sorted(floors.items()))
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
-              env.write(f"FLOOR={floor}\n")
-          print(f"the lowest transformers release is {floor}")
+              env.write(f"FLOOR={floors['transformers']}\nLOWEST={pins}\n")
+          print(f"the lowest releases are {pins}")
 
       - name: Build the wheel
         run: |
@@ -126,27 +131,40 @@ jobs:
       # One resolution for everything, so the test tools cannot move an upstream package later.
       - name: Install the wheel with both extras and the test tools
         run: |
-          transformers=transformers
-          if [ "$RELEASE" = lowest ]; then transformers="transformers==$FLOOR"; fi
+          case "$RELEASE" in
+            lowest) read -ra upstream <<< "$LOWEST" ;;
+            lowest-transformers) upstream=("transformers==$FLOOR") ;;
+            newest) upstream=(transformers) ;;
+          esac
           uv pip install --group test \
-            "mlx-model-doctor[${EXTRAS// /,}] @ file://$WHEEL" "$transformers"
+            "mlx-model-doctor[${EXTRAS// /,}] @ file://$WHEEL" "${upstream[@]}"
       - name: Print the versions
         run: uv pip list
 
-      - name: transformers is exactly the lowest release
-        if: matrix.release == 'lowest'
+      - name: The lowest releases are the installed ones
+        if: matrix.release != 'newest'
         shell: python
         run: |
           import os
           from importlib.metadata import version
 
-          floor, installed = os.environ["FLOOR"], version("transformers")
-          if installed != floor:
+          wanted = dict(pin.split("==") for pin in os.environ["LOWEST"].split())
+          if os.environ["RELEASE"] == "lowest-transformers":
+              wanted = {"transformers": wanted["transformers"]}
+          else:
+              # mlx keeps its Metal library in a package of its own, with the same version.
+              wanted["mlx-metal"] = wanted["mlx"]
+          installed = {name: version(name) for name in wanted}
+          wrong = [
+              f"{name} {installed[name]} is installed, not {wanted[name]}"
+              for name in wanted
+              if installed[name] != wanted[name]
+          ]
+          if wrong:
               raise SystemExit(
-                  f"transformers {installed} is installed, not {floor}: this run would not test "
-                  "the lowest release the extras allow"
+                  f"{'; '.join(wrong)}: this run would not test the lowest releases the extras allow"
               )
-          print(f"transformers {installed} is the lowest release the extras allow")
+          print(f"installed, the lowest the extras allow: {installed}")
       - name: Download the list of transformers releases
         if: matrix.release == 'newest'
         run: curl -fsSL --retry 3 https://pypi.org/pypi/transformers/json -o "$RUNNER_TEMP/transformers.json"

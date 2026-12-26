@@ -1,10 +1,12 @@
 """VLM smoke refuses a repository whose own chat template an unsandboxed renderer would run.
 
-Six mlx-vlm processors (molmo, molmo2, ernie4_5_moe_vl, phi3_v, kimi_vl, locateanything,
-mlx-vlm 0.6.12 and 0.7.12) render the chat template with a plain jinja2 ``Template`` or
-``Environment``, not transformers' sandbox. They are picked by the raw ``config.json``
-``model_type``, lowercased (``models/base.py`` ``install_auto_processor_patch``). Every
-test uses a real model directory and a fake loader that records its calls.
+Six mlx-vlm processors (molmo, molmo2, ernie4_5_moe_vl, phi3_v, kimi_vl, locateanything)
+render the chat template with a plain jinja2 ``Template`` or ``Environment`` in mlx-vlm
+0.6.12 to 0.8.4. From 0.8.5 on they render it in jinja2's sandbox (read 2026-12-26). The
+refusal does not depend on the installed release, and below 0.8.5 it is the protection.
+They are picked by the raw ``config.json`` ``model_type``, lowercased (``models/base.py``
+``install_auto_processor_patch``), in every one of these releases. Every test uses a real
+model directory and a fake loader that records its calls.
 """
 
 import os
@@ -45,10 +47,10 @@ def with_tokenizer_template(model_type: str) -> dict[str, bytes]:
 
 def refusal_message(family: str, where: str) -> str:
     return (
-        f"This repository uses a `{family}` processor that renders the repository's chat "
-        f"template without a sandbox, and the repository ships its own template "
-        f"(`{where}`). The load was refused, so that template was not rendered. The static "
-        "checks above still ran."
+        f"This repository uses a `{family}` processor, with chat templates that some "
+        "supported mlx-vlm releases render without a sandbox, and the repository ships its "
+        f"own template (`{where}`). The load was refused, so that template was not rendered. "
+        "The static checks above still ran."
     )
 
 
@@ -125,7 +127,8 @@ def test_vlm_smoke_ignores_speculators_model_type_when_model_type_is_set(
     assert run.result.status == "pass"
 
 
-# A model_type that is set but is not a string: mlx-vlm 0.7.12 get_model_type calls
+# A model_type that is set but is not a string: mlx-vlm get_model_type (0.7.12, and 0.8.6
+# read 2026-12-26) calls
 # (model_type or speculators_model_type).lower() and fails before any processor is built,
 # and the processor patch compares str(model_type).lower(), which names no family. The
 # guard reads it the same way: no family, and speculators_model_type is not consulted.
@@ -296,6 +299,23 @@ def test_vlm_smoke_loads_another_family_that_ships_a_template(
     assert run.result.status == "pass"
 
 
+def test_vlm_smoke_loads_a_renderer_family_named_only_in_params_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bug: without a config.json the guard takes the model_type from params.json, which
+    # selects no processor in mlx-vlm, so a repository that is safe to load is refused.
+    files = {
+        "params.json": config("molmo"),
+        "tokenizer_config.json": as_json({"chat_template": TEMPLATE}),
+    }
+    model = write_repo(tmp_path / "model", files)
+
+    run = run_smoke("vlm", LocalTarget(model), monkeypatch)
+
+    assert run.loader.load_paths == [str(model.resolve())]
+    assert run.result.status == "pass"
+
+
 def test_text_smoke_does_not_apply_the_renderer_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -350,10 +370,10 @@ def test_vlm_smoke_refuses_a_renderer_family_whose_template_file_cannot_be_read(
     assert run.loader.load_paths == []
     assert run.result.status == "fail"
     assert run.result.message == (
-        "This repository uses a `molmo` processor that renders the repository's chat "
-        "template without a sandbox, and chat_template.json could not be read, so it is "
-        "unknown whether the repository ships its own template. The load was refused, so "
-        "no template was rendered. The static checks above still ran."
+        "This repository uses a `molmo` processor, with chat templates that some supported "
+        "mlx-vlm releases render without a sandbox, and chat_template.json could not be "
+        "read, so it is unknown whether the repository ships its own template. The load was "
+        "refused, so no template was rendered. The static checks above still ran."
     )
     assert run.result.remediation == "Re-download or repair chat_template.json, then run again."
     assert run.result.details["remote_code_renderer"] == "molmo"
@@ -389,9 +409,9 @@ def test_vlm_smoke_reports_a_selector_file_that_became_unreadable_after_the_key_
     assert run.result.status == "fail"
     assert run.result.message == (
         "config.json could not be read (missing target, unreadable, or not a JSON object), "
-        "so it is unknown whether this repository uses a processor that renders its chat "
-        "template without a sandbox. The load was refused, so no template was rendered. "
-        "The static checks above still ran."
+        "so it is unknown whether this repository uses a processor with chat templates that "
+        "some supported mlx-vlm releases render without a sandbox. The load was refused, so "
+        "no template was rendered. The static checks above still ran."
     )
     assert run.result.remediation == "Re-download or repair config.json, then run again."
     assert dict(run.result.details) == {

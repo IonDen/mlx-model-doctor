@@ -112,7 +112,7 @@ def test_quant_mode_warns_for_unknown_mode() -> None:
     )
     assert result.status == "warn"
     assert result.severity == "medium"
-    assert "not recognized as of MLX" in result.message
+    assert "not recognized as of MLX 0.33.0." in result.message
     assert result.details == {"mode": "int8"}
 
 
@@ -122,6 +122,7 @@ def test_quant_mode_warns_for_off_table_affine_bits() -> None:
     )
     assert result.status == "warn"
     assert result.severity == "medium"
+    assert "(valid as of MLX 0.33.0)" in result.message
     assert result.details == {"mode": "affine", "bits": 7}
 
 
@@ -240,6 +241,7 @@ def test_quant_shape_warn_on_unknown_bits() -> None:
     header = _quant_header({"l.weight": _t("U32", (256, 64)), "l.scales": _t("BF16", (256, 8))})
     result = MlxQuantShapeCheck().run(_quant_ctx(header, {"bits": 7, "group_size": 64}))
     assert result.status == "warn"
+    assert "(valid as of MLX 0.33.0)" in result.message
     assert result.details["unverified_layers"] == ("l",)
 
 
@@ -515,6 +517,7 @@ def test_quant_mode_per_layer_off_table_bits_warns() -> None:
     quant = {"mode": "mxfp4", "bits": 4, "group_size": 32, "l": {"mode": "affine", "bits": 7}}
     result = MlxQuantizationModeCheck().run(_context_for_config({"quantization": quant}))
     assert result.status == "warn"
+    assert "(valid as of MLX 0.33.0)" in result.message
     assert result.details == {"off_table_layers": ("l",)}
 
 

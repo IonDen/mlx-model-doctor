@@ -271,8 +271,8 @@ class LoadForbiddenMlxLm:
 # --- VLM smoke fakes (pure Python, no real MLX) ---
 #
 # apply_chat_template's `config` parameter was added after verifying the real
-# mlx-vlm 0.6.12 signature (inspect.signature), unchanged in 0.7.12 (the
-# upstream surface tests, 2026-11-16); apply_chat_template requires
+# mlx-vlm 0.6.12 signature (inspect.signature), unchanged in 0.7.12 and 0.8.6
+# (the upstream surface tests, 2026-12-26); apply_chat_template requires
 # a model-config argument (`processor, config, prompt, ...`), unlike the
 # text-only mlx_lm.load()/generate() surface above.
 

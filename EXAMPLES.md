@@ -2,7 +2,7 @@
 
 Mostly real output from `mlx-model-doctor`, captured by running the tool — so you can see exactly what you get before installing it. Captured transcript sections show a command, its actual response, and a short read of what the result means. Command-only examples are marked.
 
-> Every transcript except section 9 was captured with 0.11.2 on 2026-12-12; the version line shows the release number. The `parity mlx` transcripts (section 9) were captured with 0.9.0 on 2026-09-12. They load models, so they were not re-run. Since 0.9.0, parity gained reading of Hugging Face cache snapshots (0.10.0, section 12) and a refusal of repositories that ship their own loader code (0.10.1), and since 0.11.2 parity needs transformers 5.17.0 or newer. Your venv paths will differ, and the Hugging Face examples (`check hf`, `sample hf`) are live snapshots of the Hub, so they drift over time — that's why they're dated. The two deliberately-broken repos in sections 5 and 6 (`ybelkada/opt-350m-lora` and `TheBloke/Llama-2-7B-GGUF`) are long-standing archival repos, picked because they keep failing the same way.
+> Every transcript except section 9 was captured with 0.11.3 on 2026-12-26; the version line shows the release number. The `parity mlx` transcripts (section 9) were captured with 0.9.0 on 2026-09-12. They load models, so they were not re-run. Since 0.9.0, parity gained reading of Hugging Face cache snapshots (0.10.0, section 12) and a refusal of repositories that ship their own loader code (0.10.1), and since 0.11.2 parity needs transformers 5.17.0 or newer. Your venv paths will differ, and the Hugging Face examples (`check hf`, `sample hf`) are live snapshots of the Hub, so they drift over time — that's why they're dated. The two deliberately-broken repos in sections 5 and 6 (`ybelkada/opt-350m-lora` and `TheBloke/Llama-2-7B-GGUF`) are long-standing archival repos, picked because they keep failing the same way.
 
 ## Producer pre-upload workflow
 
@@ -96,16 +96,16 @@ PASS info vlm/quantization.shape
 
 ```console
 $ mlx-model-doctor version
-mlx-model-doctor 0.11.2
+mlx-model-doctor 0.11.3
 Python: 3.13.12
 Executable: /path/to/.venv/bin/python
 Virtualenv: /path/to/.venv
 Dependencies:
-  huggingface-hub: 2.7.0
+  huggingface-hub: 2.8.0
   safetensors: 0.8.0
-  mlx: 0.32.5
+  mlx: 0.33.0
   mlx-lm: 0.32.2
-  mlx-vlm: 0.7.12
+  mlx-vlm: 0.8.6
 ```
 
 **Result:** exit code `0`. The version report shows the Python environment, the tool's own version, and each dependency it knows about. `safetensors` is the serialization format (the tool parses headers itself); `mlx`, `mlx-lm` and `mlx-vlm` are needed only for the optional `--smoke` runtime check.
@@ -449,48 +449,48 @@ Summary:
   checked: 10
   tool-error: 0
 
-CHECKED mlx-community/ACE-Music-V1-Flash-8bit
+CHECKED mlx-community/ACE-Music-V1-Flash-4bit
   Signal: tag:mlx
   Results: pass=4 warn=3 fail=0 skip=7
 
-CHECKED mlx-community/DeepSeek-V3-4bit
+CHECKED mlx-community/DeepSeek-R1-Distill-Llama-70B-4bit
   Signal: tag:mlx
   Results: pass=12 warn=0 fail=0 skip=2
 
-CHECKED mlx-community/DeepSeek-V4.1-Flash-1017-oQ4e-mtp
+CHECKED mlx-community/DeepSeek-R1-Distill-Qwen-1.5B-4bit
   Signal: tag:mlx
-  Results: pass=9 warn=3 fail=0 skip=2
+  Results: pass=12 warn=0 fail=0 skip=2
 
-CHECKED mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ8e-mtp
+CHECKED mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-4bit
   Signal: tag:mlx
   Results: pass=13 warn=0 fail=0 skip=1
 
-CHECKED mlx-community/Hunyuan-A13B-Instruct-8bit
+CHECKED mlx-community/DeepSeek-V4.1-Flash-1214-oQ2.5e-mtp
   Signal: tag:mlx
-  Results: pass=12 warn=2 fail=0 skip=0
+  Results: pass=9 warn=3 fail=0 skip=2
 
-CHECKED mlx-community/Hunyuan-A13B-Instruct-mixed-6-8bit
+CHECKED mlx-community/DeepSeek-V4.1-Flash-1214-oQ4e-ngram-mtp
   Signal: tag:mlx
-  Results: pass=12 warn=2 fail=0 skip=0
+  Results: pass=9 warn=3 fail=0 skip=2
 
-CHECKED mlx-community/Inkling-2-Mini-oQ4e-mtp
+CHECKED mlx-community/GLM-4.7-Flash-4bit
   Signal: tag:mlx
   Results: pass=12 warn=1 fail=0 skip=1
 
-CHECKED mlx-community/Llama-3.2-1B-Instruct-4bit
+CHECKED mlx-community/GLiDE-27B-8bit
+  Signal: tag:mlx
+  Results: pass=11 warn=1 fail=0 skip=2
+
+CHECKED mlx-community/Hermes-2-Pro-Llama-3-8B-4bit
   Signal: tag:mlx
   Results: pass=12 warn=0 fail=0 skip=2
 
-CHECKED mlx-community/Llama-3.3-70B-Instruct-4bit
+CHECKED mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ6e-mtp
   Signal: tag:mlx
-  Results: pass=12 warn=0 fail=0 skip=2
-
-CHECKED mlx-community/MiMo-V2.6-Distill-Qwen-9B-OptiQ-4bit
-  Signal: tag:mlx
-  Results: pass=10 warn=3 fail=0 skip=1
+  Results: pass=13 warn=0 fail=0 skip=1
 ```
 
-**Result:** exit code `0`. None of the ten candidates has a failed check. Four of them (DeepSeek-V3-4bit, the Huihui-Qwen4 repo, Llama-3.2-1B-Instruct-4bit and Llama-3.3-70B-Instruct-4bit) have no warnings; the other six carry at least one. The survey exits `0` because it gates on tool errors (`tool-error: 0`) rather than per-model check results. The Hub listing changes as authors upload, so a rerun picks a different sample. Add `--format json` or `--format markdown` to any `check` / `sample` command for machine-readable output, or `--format github` to a `check` command (next section) for GitHub Actions annotations.
+**Result:** exit code `0`. None of the ten candidates has a failed check. Five of them (DeepSeek-R1-Distill-Llama-70B-4bit, DeepSeek-R1-Distill-Qwen-1.5B-4bit, DeepSeek-V4-Pro-Qwen3.5-9B-4bit, Hermes-2-Pro-Llama-3-8B-4bit and the Huihui-Qwen4 repo) have no warnings; the other five carry at least one. The survey exits `0` because it gates on tool errors (`tool-error: 0`) rather than per-model check results. The Hub listing changes as authors upload, so a rerun picks a different sample. Add `--format json` or `--format markdown` to any `check` / `sample` command for machine-readable output, or `--format github` to a `check` command (next section) for GitHub Actions annotations.
 
 ## 8. `sample hf` with `--max-candidates` and `--signal-filter`
 
@@ -514,14 +514,6 @@ CHECKED mlx-community/ACE-Music-V1-Flash-4bit
   Signal: tag:mlx
   Results: pass=4 warn=3 fail=0 skip=7
 
-CHECKED mlx-community/ACE-Music-V1-Flash-8bit
-  Signal: tag:mlx
-  Results: pass=4 warn=3 fail=0 skip=7
-
-CHECKED mlx-community/ACE-Step-1.5-turbo-bf16
-  Signal: tag:mlx
-  Results: pass=5 warn=2 fail=0 skip=7
-
 CHECKED mlx-community/ALMA-13B-R-4bit-mlx
   Signal: tag:mlx
   Results: pass=10 warn=1 fail=0 skip=3
@@ -529,9 +521,17 @@ CHECKED mlx-community/ALMA-13B-R-4bit-mlx
 CHECKED mlx-community/ALMA-7B-R-4bit-mlx
   Signal: tag:mlx
   Results: pass=10 warn=1 fail=0 skip=3
+
+CHECKED mlx-community/Agents-A1-3bit
+  Signal: tag:mlx
+  Results: pass=11 warn=1 fail=0 skip=2
+
+CHECKED mlx-community/AlphaMonarch-7B-mlx
+  Signal: tag:mlx
+  Results: pass=10 warn=1 fail=0 skip=3
 ```
 
-**Result:** exit code `0`. With `--max-candidates 500`, the survey scans deeper into the catalog (500 repos instead of the default window), and `--signal-filter tag:mlx` keeps only repos whose primary signal is the `mlx` tag. Compared with the run in section 7, the list starts at ACE-Music-V1-Flash-4bit, which does not appear in section 7, and all five repos here carry at least one warning. Use `--no-cache` to bypass the listing cache, or `--cache-ttl` to change its TTL (default: 1 hour).
+**Result:** exit code `0`. With `--max-candidates 500`, the survey scans deeper into the catalog (500 repos instead of the default window), and `--signal-filter tag:mlx` keeps only repos whose primary signal is the `mlx` tag. Only one of these five, ACE-Music-V1-Flash-4bit, also appears in section 7, and all five carry at least one warning. Use `--no-cache` to bypass the listing cache, or `--cache-ttl` to change its TTL (default: 1 hour).
 
 ## 9. `parity mlx` — did fusing the adapter keep its behavior?
 
@@ -636,7 +636,7 @@ $ mlx-model-doctor check local ./model --format github
 
 ## 11. `check hf` — a stale safetensors index that MLX still loads
 
-**Model:** `mlx-community/Mistral-Small-3.1-24B-Instruct-2503-6bit`. Its `model.safetensors.index.json` names shards that are not in the repository, while the repository ships four other shards. No load was run for this example, so the claim that MLX can load it rests on how the loaders read a repository. mlx-lm (0.31.3) loads `model*.safetensors` by glob and never reads the index. mlx-vlm (0.6.12, and the current 0.7.x) reads the index, keeps the named shards that exist, and falls back to globbing `*.safetensors` (excluding `consolidated.safetensors`) when none exist. The tool counts a shard as shipped only when both would load it. The index problem was reported upstream as [mlx-vlm issue 624](https://github.com/Blaizzy/mlx-vlm/issues/624), "Conversion overwrites correct index.json with source model's outdated index", and closed on 2025-12-18 by [PR 638](https://github.com/Blaizzy/mlx-vlm/pull/638), "Fix: Skip index.json in file copy to prevent overwrite". The issue's opener writes: "Model loads and works correctly in mlx-lm/mlx-vlm despite index mismatch." A loader that follows the index strictly would not find the shards.
+**Model:** `mlx-community/Mistral-Small-3.1-24B-Instruct-2503-6bit`. Its `model.safetensors.index.json` names shards that are not in the repository, while the repository ships four other shards. No load was run for this example, so the claim that MLX can load it rests on how the loaders read a repository. mlx-lm (0.31.3) loads `model*.safetensors` by glob and never reads the index. mlx-vlm (0.6.12, 0.7.x and 0.8.6) reads the index, keeps the named shards that exist, and falls back to globbing `*.safetensors` (excluding `consolidated.safetensors`) when none exist. The tool counts a shard as shipped only when both would load it. The index problem was reported upstream as [mlx-vlm issue 624](https://github.com/Blaizzy/mlx-vlm/issues/624), "Conversion overwrites correct index.json with source model's outdated index", and closed on 2025-12-18 by [PR 638](https://github.com/Blaizzy/mlx-vlm/pull/638), "Fix: Skip index.json in file copy to prevent overwrite". The issue's opener writes: "Model loads and works correctly in mlx-lm/mlx-vlm despite index mismatch." A loader that follows the index strictly would not find the shards.
 
 ```console
 $ mlx-model-doctor check hf mlx-community/Mistral-Small-3.1-24B-Instruct-2503-6bit

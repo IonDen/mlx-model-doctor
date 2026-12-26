@@ -185,8 +185,11 @@ KEY_REMEDIATION = (
 )
 AUTO_MAP_CLASS = {"AutoImageProcessor": "image_processing_x.XImageProcessor"}
 
-# Keys both loaders act on: mlx-lm 0.31.x and mlx-vlm 0.6.16+ import a config.json
-# model_file with no trust_remote_code gate, so text and VLM smoke both refuse these.
+# Keys both loaders act on: mlx-lm and mlx-vlm both read a config.json model_file, so text
+# and VLM smoke both refuse these. What a release does with the key differs from release to
+# release, so the refusal never depends on the installed one, and a case stays as long as
+# any admitted release reads the file. The comment above MLX_VLM_KEYS says which mlx-vlm
+# releases were read, and when.
 # (case id, files on disk, file named in the result, key named in the result)
 REFUSED_ON_BOTH = [
     # Bug: the guard only refuses a model_file that resolves inside the repo (or skips
@@ -239,8 +242,29 @@ REFUSED_ON_BOTH = [
 
 # Keys only the VLM path refuses. On the mlx-lm paths transformers reads auto_map only
 # with trust_remote_code on, and every mlx-lm load pins it off; some mlx-vlm processors
-# force it on (mlx-vlm 0.6.12 inkling processing_inkling.py:366-373).
+# force it on (inkling processing_inkling.py, mlx-vlm 0.6.12 :366-373 and 0.8.6 :367-373).
+# params.json is a file only mlx-vlm reads.
 REFUSED_ON_VLM_ONLY = [
+    # Bug: the (params.json, model_file) row is missing. mlx-vlm 0.8 reads its config from
+    # params.json when there is no config.json, so a model_file there counts like the one
+    # in config.json.
+    (
+        "params_model_file_without_a_config",
+        {"params.json": as_json({**CLEAN_CONFIG, "model_file": "modeling_custom.py"})},
+        "params.json",
+        "model_file",
+    ),
+    # Bug: the guard skips params.json when there is a config.json, so what a release reads
+    # first decides whether the repository is refused.
+    (
+        "params_model_file_beside_a_clean_config",
+        {
+            "config.json": as_json(CLEAN_CONFIG),
+            "params.json": as_json({**CLEAN_CONFIG, "model_file": "modeling_custom.py"}),
+        },
+        "params.json",
+        "model_file",
+    ),
     # Bug: the (config.json, auto_map) row is missing from the VLM table.
     (
         "config_auto_map",
@@ -390,6 +414,19 @@ def test_text_smoke_loads_a_repo_whose_keys_only_mlx_vlm_acts_on(
     assert run.loader.load_kwargs == [{"tokenizer_config": {"trust_remote_code": False}}]
 
 
+def test_vlm_smoke_loads_a_repo_whose_params_json_names_no_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bug: the guard refuses a params.json for being there (or a folder for having no
+    # config.json), so the Mistral repositories that ship only that file are never loaded.
+    model = write_model(tmp_path / "model", {"params.json": as_json(CLEAN_CONFIG)})
+
+    run = run_smoke("vlm", LocalTarget(model), monkeypatch)
+
+    assert run.result.status == "pass"
+    assert run.loader.load_paths == [str(model.resolve())]
+
+
 # (case id, files on disk, the unreadable file named in the result)
 UNREADABLE_ON_BOTH = [
     # Bug: a JSONDecodeError is swallowed as "no keys found", so a config the guard
@@ -429,6 +466,8 @@ UNREADABLE_ON_VLM_ONLY = [
         {"config.json": as_json(CLEAN_CONFIG), "video_preprocessor_config.json": b'"auto_map"'},
         "video_preprocessor_config.json",
     ),
+    # Bug: as above, for params.json.
+    ("params_invalid_json", {"params.json": b'{"model_file":'}, "params.json"),
 ]
 
 UNREADABLE_CASES = [
@@ -659,7 +698,8 @@ def test_hf_snapshot_never_fetches_repository_python_files(
 
 
 # Each loader's own download patterns minus "*.py", copied from mlx-lm 0.32.2
-# utils.DEFAULT_ALLOW_PATTERNS (the 0.31.3 list) and mlx-vlm 0.7.12 utils.get_model_path.
+# utils.DEFAULT_ALLOW_PATTERNS (the 0.31.3 list) and mlx-vlm 0.8.6 utils.get_model_path
+# (read 2026-12-26, the 0.7.12 list).
 LOADER_PATTERNS_WITHOUT_PY = {
     "text": [
         "*.json",

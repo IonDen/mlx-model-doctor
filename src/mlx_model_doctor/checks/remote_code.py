@@ -29,17 +29,24 @@ class RemoteCodeKeys:
 # on by default and is never called (a test greps the package for it).
 MLX_LM_KEYS = RemoteCodeKeys(loader="mlx-lm", keys=(("config.json", "model_file"),))
 
-# mlx-vlm: "model_file" as above (mlx-vlm 0.6.16-0.7.12 utils.py:254, no gate). Some
-# mlx-vlm processors force trust_remote_code on (0.6.12 inkling processing_inkling.py:366,
-# 0.7.12 models/base.py:697), so every "auto_map" transformers 5.15 reads counts: the
-# config, tokenizer, processor (and its image, video, feature-extractor and audio
-# sub-configs), image processor and video processor files. "configuration_files" makes
-# transformers re-read the config from config.<version>.json, a file this guard does not
-# open (configuration_utils.py:752).
+# mlx-vlm: what a release does with these keys differs inside the range the extra admits,
+# so the refusal never depends on the installed release, and a row stays as long as any
+# admitted release reads its file. "model_file" names a module to import (0.7.12
+# utils.py:268). mlx-vlm 0.8 reads its config from params.json when there is no config.json
+# (0.8.6 utils.py:1079), so a "model_file" there counts like the one in config.json. Some
+# mlx-vlm processors turn trust_remote_code on (inkling processing_inkling.py:366 in 0.6.12
+# and :373 in 0.8.6; models/base.py:697 in 0.7.12 and :853 in 0.8.6), so every "auto_map"
+# transformers reads counts (the same files in 5.15 and 5.27.1): the config, tokenizer,
+# processor (and its image, video, feature-extractor and audio sub-configs), image
+# processor and video processor files. "configuration_files" makes transformers re-read
+# the config from config.<version>.json, a file this guard does not open (5.27.1
+# configuration_utils.py:947). Read on 2026-12-26: every route in mlx-vlm 0.7.12 and 0.8.6,
+# and the "model_file" and params.json routes in the 0.8 releases before 0.8.6.
 MLX_VLM_KEYS = RemoteCodeKeys(
     loader="mlx-vlm",
     keys=(
         ("config.json", "model_file"),
+        ("params.json", "model_file"),
         ("config.json", "configuration_files"),
         ("config.json", "auto_map"),
         ("tokenizer_config.json", "auto_map"),
@@ -179,12 +186,19 @@ class AutoMapLoadError(Exception):
         self.revision = revision
 
 
-# mlx-vlm 0.6.12-0.7.12, surveyed 2026-11-16: the processors that render a chat template
-# with a plain jinja2 Template or Environment instead of transformers' sandbox, keyed by
-# every config.json value that selects them. Each processing module patches
+# The mlx-vlm processors that render a chat template with a plain jinja2 Template or
+# Environment instead of a sandbox, keyed by every config.json value that selects them.
+# Releases read: 0.6.12, 0.7.10 and 0.7.12 (2026-11-16), and each one from 0.8.0 to 0.8.6
+# (2026-12-26). Those of them below 0.8.5 render without a sandbox. The sandbox starts at
+# 0.8.5: the same values select the same six, which render in jinja2's
+# ImmutableSandboxedEnvironment (models/chat_template.py:80). They stay listed because the
+# extra accepts releases below 0.8.5, where this refusal is the protection, and the base
+# install does not pin mlx-vlm. Each processing module patches
 # AutoProcessor.from_pretrained to return its processor when the raw config.json
-# "model_type", lowercased and not remapped, is in its list (models/base.py
-# install_auto_processor_patch; molmo2 processing.py has its own "molmo2" patch). The
+# "model_type", lowercased, is in its list (models/base.py install_auto_processor_patch;
+# molmo2 processing.py has its own "molmo2" patch); a params.json selects none of them. The
+# value is not remapped first, except "deepseek_vl_v2" (from 0.8.2) and "deepseekocr"
+# (from 0.8.3), which never become one of these. The
 # phi3_v patch also lists "phi3-v" and "phi3v". The model package itself is imported
 # from (model_type or speculators_model_type).lower() through MODEL_REMAPPING, and no
 # remapping value is one of these packages. A processor_class key cannot select them:
@@ -209,6 +223,8 @@ VLM_TEMPLATE_RENDERERS: Mapping[str, str] = MappingProxyType(
 # special_tokens_map.json is a source because, when tokenizer_config.json has no
 # added_tokens_decoder or is absent, every one of its keys is merged into the tokenizer's
 # init kwargs (tokenization_utils_base.py:1861-1880), which then take chat_template (:1078).
+# mlx-vlm 0.8.6 and transformers 5.27.1 read the same files (2026-12-26; in 5.27.1 those
+# lines are :1904 and :1093).
 _TEMPLATE_KEY_FILES = (
     "tokenizer_config.json",
     "special_tokens_map.json",
@@ -224,7 +240,7 @@ TemplateRendererReason = Literal["ships_template", "unreadable"]
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TemplateRendererRefusal:
-    """A VLM repository whose own chat template an unsandboxed renderer would run.
+    """A VLM repository whose own chat template an unsandboxed renderer could run.
 
     ``renderer`` is the mlx-vlm processor family, None when ``config.json`` could not be
     read. ``file`` is where the template was found (reason ``ships_template``; a folder
@@ -237,7 +253,7 @@ class TemplateRendererRefusal:
 
 
 class TemplateRendererRefusedError(Exception):
-    """The VLM smoke load was refused because an unsandboxed renderer would run a template."""
+    """The VLM smoke load was refused because an unsandboxed renderer could run a template."""
 
     def __init__(self, refusal: TemplateRendererRefusal, *, revision: str | None) -> None:
         """Record the refusal and the snapshot revision it applies to, if known."""
@@ -278,18 +294,22 @@ def find_template_renderer(model_dir: Path) -> TemplateRendererRefusal | None:
     return _extra_templates(model_dir / _TEMPLATE_DIR, renderer=renderer)
 
 
+# True whichever mlx-vlm is installed; the refusal does not depend on it either.
+_UNSANDBOXED_RELEASES = "some supported mlx-vlm releases render without a sandbox"
+
+
 def describe_template_renderer_refusal(refusal: TemplateRendererRefusal) -> str:
     """Return the sentences that say what the renderer guard found and what it did."""
     if refusal.renderer is None:
         return (
             f"{refusal.file} could not be read (missing target, unreadable, or not a JSON "
-            "object), so it is unknown whether this repository uses a processor that "
-            "renders its chat template without a sandbox. The load was refused, so no "
-            "template was rendered."
+            "object), so it is unknown whether this repository uses a processor with chat "
+            f"templates that {_UNSANDBOXED_RELEASES}. The load was refused, so no template was "
+            "rendered."
         )
     uses = (
-        f"This repository uses a `{refusal.renderer}` processor that renders the "
-        "repository's chat template without a sandbox, and"
+        f"This repository uses a `{refusal.renderer}` processor, with chat templates that "
+        f"{_UNSANDBOXED_RELEASES}, and"
     )
     if refusal.reason == "unreadable":
         return (
