@@ -17,11 +17,13 @@ import inspect
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 POK = inspect.Parameter.POSITIONAL_OR_KEYWORD
 VAR_KEYWORD = inspect.Parameter.VAR_KEYWORD
@@ -297,6 +299,53 @@ class _DownloadReachedError(Exception):
     """Raised by the stand-in snapshot_download once it has recorded its patterns."""
 
 
+def _vlm_patterns_match(ours: Sequence[str], upstream: Sequence[str], release: str) -> bool:
+    """Return whether our download list is the one ``release`` of mlx-vlm calls for.
+
+    That is upstream's own list without "*.py". Below 0.7 upstream has no "*.jsonl" and
+    our list, made for the newer releases, has exactly that one more.
+    """
+    expected = set(upstream) - {"*.py"}
+    more = ["*.jsonl"] if Version(release) < Version("0.7") else []
+    return sorted(ours) == sorted([*expected, *more])
+
+
+# mlx-vlm's download list without "*.py": 0.6.12 (utils.py:594), and with "*.jsonl" since 0.7.
+_VLM_PATTERNS_0_6 = ("*.json", "*.safetensors", "*.model", "*.tiktoken", "*.txt", "*.jinja")
+_VLM_PATTERNS_0_7 = (*_VLM_PATTERNS_0_6, "*.jsonl")
+
+
+@pytest.mark.parametrize(
+    ("ours", "upstream", "release", "matches"),
+    [
+        pytest.param(_VLM_PATTERNS_0_7, _VLM_PATTERNS_0_6, "0.6.12", True, id="0.6-jsonl-more"),
+        # Bug caught: below 0.7 any longer list of ours passes (a superset check).
+        pytest.param(
+            (*_VLM_PATTERNS_0_7, "*.bin"), _VLM_PATTERNS_0_6, "0.6.12", False, id="0.6-two-more"
+        ),
+        # Bug caught: below 0.7 our list may lose "*.jsonl", which 0.7 and later fetch.
+        pytest.param(_VLM_PATTERNS_0_6, _VLM_PATTERNS_0_6, "0.6.12", False, id="0.6-no-jsonl"),
+        # Bug caught: below 0.7 a pattern upstream has and we lack goes unnoticed.
+        pytest.param(
+            _VLM_PATTERNS_0_7, (*_VLM_PATTERNS_0_6, "*.bin"), "0.6.99", False, id="0.6-one-less"
+        ),
+        # Bug caught: the allowance reaches 0.7 (<= for <), or never ends.
+        pytest.param(_VLM_PATTERNS_0_7, _VLM_PATTERNS_0_6, "0.7.0", False, id="0.7-jsonl-more"),
+        pytest.param(_VLM_PATTERNS_0_7, _VLM_PATTERNS_0_7, "0.7.0", True, id="0.7-equal"),
+        # Bug caught: releases are compared as text, so 0.10 sorts below 0.7.
+        pytest.param(_VLM_PATTERNS_0_7, _VLM_PATTERNS_0_7, "0.10.0", True, id="0.10-equal"),
+        # Bug caught: upstream's "*.py" is asked for, so our list would have to fetch code.
+        pytest.param(
+            _VLM_PATTERNS_0_7, (*_VLM_PATTERNS_0_7, "*.py"), "0.8.6", True, id="0.8-py-left-out"
+        ),
+    ],
+)
+def test_the_pattern_check_allows_one_more_pattern_and_only_below_0_7(
+    ours: tuple[str, ...], upstream: tuple[str, ...], release: str, matches: bool
+) -> None:
+    assert _vlm_patterns_match(ours, upstream, release) is matches
+
+
 @pytest.mark.gpu
 @pytest.mark.filterwarnings(
     f"ignore:{SWIG_WARNING_PREFIX}.* has no __module__ attribute:DeprecationWarning"
@@ -323,14 +372,19 @@ def test_vlm_snapshot_patterns_are_mlx_vlm_download_patterns_without_py(
     with pytest.raises(_DownloadReachedError):
         utils.get_model_path(str(tmp_path / "not-a-local-folder"))
 
-    assert sorted(_MLX_VLM_SNAPSHOT_PATTERNS) == sorted(set(seen) - {"*.py"})
+    release = version("mlx-vlm")
+    assert _vlm_patterns_match(_MLX_VLM_SNAPSHOT_PATTERNS, seen, release), (
+        f"mlx-vlm {release} downloads {sorted(seen)}, our list is "
+        f"{sorted(_MLX_VLM_SNAPSHOT_PATTERNS)}"
+    )
 
 
 # --- no unsurveyed jinja2 renderer in mlx-vlm ------------------------------------
 
-# The mlx_vlm modules that call jinja2 Template(, Environment( or .from_string(,
-# surveyed on 0.6.12, 0.7.10 and 0.7.12 (2026-11-16): each renderer module, with the
-# VLM_TEMPLATE_RENDERERS family it backs.
+# The mlx_vlm processor module behind each VLM_TEMPLATE_RENDERERS family. Surveyed on
+# 0.6.12, 0.7.10 and 0.7.12 (2026-11-16) and on 0.8.0 to 0.8.4 (2026-12-26), where each
+# one renders with a plain jinja2 Template or Environment, and on 0.8.5 and 0.8.6
+# (2026-12-26), where all six import render_chat_template from models/chat_template.py.
 SURVEYED_RENDERER_MODULES = {
     "models/molmo/processing_molmo.py": "molmo",
     "models/molmo2/processing.py": "molmo2",
