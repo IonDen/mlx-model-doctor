@@ -179,9 +179,9 @@ def _extra_requirements(extra: str) -> dict[str, Requirement]:
     [
         ("mlx-lm", "mlx-lm", ("0.32.0", "0.32.2"), ("0.31.3", "0.33.0")),
         # mlx 0.32.0-0.32.3 reject 1-bit affine at load, so the floor is 0.32.4.
-        ("mlx-lm", "mlx", ("0.32.4",), ("0.32.0", "0.32.3", "0.33.0")),
+        ("mlx-lm", "mlx", ("0.32.4", "0.32.5", "0.33.0"), ("0.32.0", "0.32.3", "0.34.0")),
         ("mlx-vlm", "mlx-vlm", ("0.6.12", "0.7.10", "0.7.12"), ("0.6.11", "0.8.0")),
-        ("mlx-vlm", "mlx", ("0.32.4",), ("0.32.0", "0.32.3", "0.33.0")),
+        ("mlx-vlm", "mlx", ("0.32.4", "0.32.5", "0.33.0"), ("0.32.0", "0.32.3", "0.34.0")),
     ],
 )
 def test_runtime_extras_admit_the_supported_upstream_lines(
