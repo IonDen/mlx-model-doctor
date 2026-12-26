@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3] — 2027-01-01
+
+Both extras now accept MLX 0.33, and `[mlx-vlm]` also accepts mlx-vlm 0.8. VLM
+`--smoke` now refuses loader code named in `params.json`. `check local`,
+`check hf` without `--smoke`, and `sample hf` still load no model; for them,
+what changes is the MLX release named in the quantization messages. Exit codes,
+JSON fields and the schema are unchanged.
+
+### Changed
+- `[mlx-lm]` asks for `mlx-lm>=0.32.0,<0.33`, `mlx>=0.32.4,<0.34` and
+  `transformers>=5.17.0`. `[mlx-vlm]` asks for `mlx-vlm>=0.6.12,<0.9`,
+  `mlx>=0.32.4,<0.34` and `transformers>=5.17.0`. Before, both capped `mlx`
+  below 0.33, and `[mlx-vlm]` capped `mlx-vlm` below 0.8. No lowest version
+  changed. A fresh install on macOS 15 or later now takes mlx 0.33.0, and with
+  `[mlx-vlm]` it takes mlx-vlm 0.8.6. MLX 0.33.0 has no build for macOS 14;
+  there the extras still accept MLX 0.32.5.
+- VLM `--smoke` now refuses a repository whose `params.json` names loader code
+  (`model_file`), or whose `params.json` cannot be read. mlx-vlm 0.8 reads its
+  settings from that file when a repository has no `config.json`.
+- VLM `--smoke` still refuses a repository of the six processor families that
+  ships its own chat template, whichever mlx-vlm is installed. The message now
+  says "with chat templates that some supported mlx-vlm releases render without
+  a sandbox"; [the smoke page](https://github.com/IonDen/mlx-model-doctor/blob/master/docs/smoke-safety.md)
+  has the details.
+- Quantization messages now say "as of MLX 0.33.0". The accepted values are the
+  same as before, compared in the MLX source of 0.32.4 and 0.33.0.
+
+### Tested with
+With no model loaded, the tests that compare the tool's calls with the installed
+packages passed on:
+
+- mlx-vlm 0.6.12, with mlx 0.32.4, mlx-lm 0.32.0 and transformers 5.17.0;
+- mlx-vlm 0.7.12, 0.8.4 and 0.8.6, with mlx 0.33.0.
+
+Real models were run on 2026-12-26 on the 0.11.2 code, with mlx 0.33.0,
+mlx-lm 0.32.2 and transformers 5.27.1 on an Apple M1 Max. All of these passed:
+
+- text `--smoke` and VLM `--smoke` on Qwen3.5-0.8B-4bit, the VLM one with
+  mlx-vlm 0.7.12 and 0.8.6;
+- the parity test on Qwen2.5-0.5B-Instruct-4bit;
+- one VLM test on Qwen2.5-VL-3B-Instruct-4bit with mlx-vlm 0.8.6.
+
+No real model was loaded with the 0.11.3 code.
+
 ## [0.11.2] — 2026-12-24
 
 This release fixes a security issue in `parity mlx` (0.9.0 to 0.11.1), and it

@@ -5,6 +5,9 @@ as priorities change.
 
 ## Released
 
+- **v0.11.3** (2027-01-01) — both extras accept MLX 0.33, `[mlx-vlm]` also
+  accepts mlx-vlm 0.8, and VLM `--smoke` refuses a `model_file` in
+  `params.json`.
 - **v0.11.2** (2026-12-24) — security release: both extras now need
   `transformers>=5.17.0`, `--smoke` and `parity mlx` refuse to load below it
   (exit 2), and `parity mlx` workers no longer import modules from the folder
